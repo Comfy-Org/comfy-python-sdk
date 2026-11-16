@@ -24,6 +24,7 @@ the fuller account of each version, including verification notes.
 
 - Multipart uploads through `ComfyLow` and `AsyncComfyLow` now infer the remaining
   bytes of a partially read file, so its `Content-Length` matches the bytes sent.
+  Transformed streams such as gzip files use their logical size and position.
 
 ## [0.5.0] - 2026-10-10
 

@@ -7,6 +7,7 @@ passes an explicit `file_size`, so the size-probe fallback never ran.
 
 from __future__ import annotations
 
+import gzip
 import io
 import os
 
@@ -72,6 +73,28 @@ def test_file_size_of_disk_file_reports_remaining_bytes(tmp_path, buffering, off
         assert file_size_of(stream) == max(0, 10 - offset)
         assert stream.tell() == offset
         assert stream.read() == b"abcdefghij"[offset:]
+
+
+@pytest.mark.parametrize("payload", [b"abcdefghij", b"x" * 1000], ids=["expanded", "compressed"])
+@pytest.mark.parametrize("buffered", [False, True], ids=["gzip", "buffered-gzip"])
+@pytest.mark.parametrize("position", ["start", "partial", "tail", "eof"])
+def test_file_size_of_gzip_uses_logical_size(tmp_path, payload, buffered, position):
+    path = tmp_path / "source.gz"
+    path.write_bytes(gzip.compress(payload, mtime=0))
+    offset = {
+        "start": 0,
+        "partial": 4,
+        "tail": max(0, len(payload) - path.stat().st_size),
+        "eof": len(payload),
+    }[position]
+    with gzip.open(path, "rb") as source:
+        stream = io.BufferedReader(source) if buffered else source
+        with stream:
+            stream.read(offset)
+            assert stream.tell() == offset
+            assert file_size_of(stream) == len(payload) - offset
+            assert stream.tell() == offset
+            assert stream.read() == payload[offset:]
 
 
 def test_file_size_of_memory_stream_beyond_eof():

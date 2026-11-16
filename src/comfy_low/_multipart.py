@@ -80,15 +80,7 @@ def build_multipart(
 
 def file_size_of(file_obj: BinaryIO) -> int | None:
     """Best-effort remaining bytes of a seekable file object, else ``None``."""
-    try:
-        fd = file_obj.fileno()
-    except (OSError, AttributeError):
-        fd = None
-    if fd is not None:
-        try:
-            return max(0, os.fstat(fd).st_size - file_obj.tell())
-        except (OSError, AttributeError):
-            pass
+    # Use the stream's logical end: a wrapper's fd may refer to compressed bytes.
     try:
         cur = file_obj.tell()
         file_obj.seek(0, os.SEEK_END)

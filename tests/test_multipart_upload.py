@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 from email.parser import BytesParser
 from email.policy import default
@@ -13,10 +14,14 @@ from comfy_low import AsyncComfyLow, ComfyLow
 _PAYLOAD = b"abcdefghij"
 
 
-@pytest.fixture(params=["disk", "memory"])
+@pytest.fixture(params=["disk", "memory", "gzip"])
 def upload_stream(request, tmp_path):
     if request.param == "memory":
         stream = io.BytesIO(_PAYLOAD)
+    elif request.param == "gzip":
+        path = tmp_path / "source.gz"
+        path.write_bytes(gzip.compress(_PAYLOAD, mtime=0))
+        stream = gzip.open(path, "rb")
     else:
         path = tmp_path / "source.bin"
         path.write_bytes(_PAYLOAD)
