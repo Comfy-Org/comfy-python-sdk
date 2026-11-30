@@ -36,6 +36,7 @@ from comfy_sdk.router_exceptions import (
     ModelNotFound,
     NoOutput,
     NotEnabled,
+    PersistOutputsForbidden,
     ProviderError,
     ProviderTimeout,
     QueueBacklogFull,
@@ -59,8 +60,8 @@ REQUEST_ID = "6f1a1a6e-6a53-4a5f-9d3a-2b3b0a1f9c21"
 # The statuses are part of the case on purpose: they document the pairing a
 # retry policy keys on (502 provider_error vs 504 provider_timeout), and the
 # four status collisions the widened set introduced -- 403 forbidden vs
-# not_enabled, 429 concurrency_limit_exceeded vs rate_limited (and, since,
-# queue_backlog_full), 504
+# not_enabled (and, since, persist_outputs_forbidden), 429
+# concurrency_limit_exceeded vs rate_limited (and, since, queue_backlog_full), 504
 # provider_timeout vs deadline_exceeded, 500 internal_error vs the 503
 # service_unavailable it is deliberately NOT merged with.
 CASES: list[tuple[str, int, type[RouterError]]] = [
@@ -88,6 +89,7 @@ CASES: list[tuple[str, int, type[RouterError]]] = [
     ("result_expired", 410, ResultExpired),
     ("byok_credential_rejected", 401, ByokCredentialRejected),
     ("no_output", 502, NoOutput),
+    ("persist_outputs_forbidden", 403, PersistOutputsForbidden),
 ]
 
 # Deliberately not in the set this SDK version knows: a later milestone adds it,

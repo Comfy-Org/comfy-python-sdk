@@ -15,9 +15,15 @@ the fuller account of each version, including verification notes.
 - `NoOutput` in `comfy_sdk.router_exceptions`, for the Router bucket `no_output` from the synced
   Router spec: a `502` when the model finished without producing the image it was asked for and
   named no content policy. The same request usually succeeds on a retry, but only with a new
-  `Idempotency-Key` -- a same-key retry does not run it again, so neither the default retry policy
+  `Idempotency-Key` -- a same-key retry does not run it again (unless `detail` says an unbilled
+  synchronous call released the key), so neither the default retry policy
   nor `retry_possibly_in_flight=True` makes it; calling `models.run()` again mints a fresh key.
   Before this, it arrived as a bare `RouterError`.
+- `PersistOutputsForbidden` in `comfy_sdk.router_exceptions`, for the Router bucket
+  `persist_outputs_forbidden` from the synced Router spec: a `403` when a queued submit asks for
+  `persist_outputs=true` from a workspace with zero data retention enabled. It shares `403` with
+  `Forbidden` and `NotEnabled` but is neither, and does not clear on its own; nothing was queued or
+  charged. Before this, it arrived as a bare `RouterError`.
 
 ## [0.6.0] - 2026-11-25
 
