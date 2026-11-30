@@ -474,19 +474,44 @@ class NoOutput(RouterError):
     about the request was wrong, so the same request usually succeeds on a
     retry. ``detail`` names the model's finish reason when the provider gave
     one. It is not a :class:`ContentPolicyViolation` (whose retry of the same
-    input is pointless) nor a :class:`ProviderError` (the provider failed). It
-    says nothing about whether the call was charged.
+    input is pointless) nor a :class:`ProviderError` (the provider failed).
+    Outside the released case below, it says nothing about whether the call
+    was charged.
 
-    The retry has to carry a *new* ``Idempotency-Key``: a retry with the same
-    key does not run the request again. The SDK's default retry policy does not
-    retry a ``502``, and ``RetryPolicy(retry_possibly_in_flight=True)`` would
-    resend the same key, so it is not the route here either. Calling
-    ``models.run()`` again without an explicit ``idempotency_key=`` mints a
-    fresh key, which is the retry the contract asks for.
+    The retry should carry a *new* ``Idempotency-Key``: a retry with the same
+    key does not run the request again. The one exception is a synchronous
+    call none of whose attempts was billed -- then the key is released,
+    ``detail`` says so, and a same-key retry does run the request again. On a
+    queued request a resubmit with the same key can be answered with this
+    stored failure instead of running again, so resubmit with a new key there.
+    The SDK's default retry policy does not retry a ``502``, and
+    ``RetryPolicy(retry_possibly_in_flight=True)`` would resend the same key,
+    so it is not the route here either. Calling ``models.run()`` again without
+    an explicit ``idempotency_key=`` mints a fresh key, which is the retry the
+    contract asks for.
     """
 
     error_type = "no_output"
-    _spec_meaning_digest: str = "449a2c29d2f7"
+    _spec_meaning_digest: str = "50c7fafd7f86"
+
+
+class PersistOutputsForbidden(RouterError):
+    """A queued submit asked to save its output into the Comfy Cloud
+    workspace (``persist_outputs=true``) from a workspace with zero data
+    retention enabled.
+
+    Saving an output into the workspace would keep it, so such a workspace can
+    never use the option. Returned under ``403``, which it shares with
+    :class:`Forbidden` and :class:`NotEnabled`, and it is neither: not a
+    judgement about the credential and not a rollout state. It does not clear
+    on its own, so do not retry the same submit. Nothing was queued and
+    nothing was charged. Submit again without ``persist_outputs`` to run the
+    request without saving its output, or ask a workspace admin about the
+    workspace's retention setting.
+    """
+
+    error_type = "persist_outputs_forbidden"
+    _spec_meaning_digest: str = "0c4e897cc21c"
 
 
 # -- transport-level buckets -------------------------------------------------
@@ -765,6 +790,11 @@ class ResultExpired(RouterError):
     re-submitting a generation that has already run. Running the model again
     means submitting a new request.
 
+    If Comfy could not copy a result's files to its own storage, the result
+    keeps the provider's own short-lived link instead; such a result is served
+    for only 5 minutes after the request finishes and then raises this, so
+    collect it promptly and save the output on your side.
+
     For a workspace under a zero-data-retention agreement a queued request's
     result is not kept once delivered: it is removed shortly after the first
     collect, and an uncollected one is removed after a grace period once the
@@ -773,7 +803,7 @@ class ResultExpired(RouterError):
     """
 
     error_type = "result_expired"
-    _spec_meaning_digest: str = "000c6cc0df02"
+    _spec_meaning_digest: str = "2112732b8fbe"
 
 
 # -- cancel refusals ---------------------------------------------------------
@@ -846,7 +876,8 @@ _BY_CANCEL_REFUSAL: dict[str, type[CancelRefused]] = {
 #: Every class in the closed set, in the order the error set declares it --
 #: mostly the request-level buckets, then the transport-level ones, but the
 #: spec places ``budget_check_unavailable`` beside ``budget_exceeded`` and
-#: appends ``byok_credential_rejected`` and ``no_output`` last, so the tier sections above do not
+#: appends ``byok_credential_rejected``, ``no_output`` and
+#: ``persist_outputs_forbidden`` last, so the tier sections above do not
 #: dictate it. The order is the
 #: vendored spec's ``x-comfy-error-types`` order, and
 #: ``tests/test_router_spec_contract.py`` asserts that -- so this tuple cannot
@@ -876,6 +907,7 @@ ROUTER_EXCEPTIONS: tuple[type[RouterError], ...] = (
     ResultExpired,
     ByokCredentialRejected,
     NoOutput,
+    PersistOutputsForbidden,
 )
 
 _BY_ERROR_TYPE: dict[str, type[RouterError]] = {cls.error_type: cls for cls in ROUTER_EXCEPTIONS}
@@ -1209,6 +1241,7 @@ __all__ = [
     "ModelNotFound",
     "NoOutput",
     "NotEnabled",
+    "PersistOutputsForbidden",
     "ProviderError",
     "ProviderTimeout",
     "QueueBacklogFull",
