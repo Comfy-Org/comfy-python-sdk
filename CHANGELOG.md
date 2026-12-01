@@ -12,6 +12,12 @@ the fuller account of each version, including verification notes.
 
 ### Added
 
+- `created_at`, `started_at`, `completed_at`, `expires_at`, `progress`, `queue_position`,
+  `metrics` and `urls` on `Job` and `AsyncJob`. The timestamps are timezone-aware `datetime`s
+  (`started_at` and `completed_at` are `None` until the server sets them), so
+  `job.completed_at - job.started_at` is how long a job ran. `progress` is the same `Progress`
+  type `events()` yields, or `None`. Like the existing properties, these read the state the
+  handle last fetched and never re-fetch.
 - `NoOutput` in `comfy_sdk.router_exceptions`, for the Router bucket `no_output` from the synced
   Router spec: a `502` when the model finished without producing the image it was asked for and
   named no content policy. The same request usually succeeds on a retry, but only with a new
