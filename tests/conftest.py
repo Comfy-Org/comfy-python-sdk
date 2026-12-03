@@ -450,6 +450,18 @@ class ServerState:
     # `None` before any request; `""` if a request arrived without one.
     last_auth_header: str | None = None
     last_user_agent: str | None = None
+    # X-Comfy-Project-ID on the most recent request (any method, HEAD
+    # included): `None` before any request or when the header was absent.
+    last_project_header: str | None = None
+    # (method, path, X-Comfy-Project-ID or None) for every request, in order.
+    project_headers: list[tuple[str, str, str | None]] = field(default_factory=list)
+    # Every /api/v2/projects* request as (method, raw path, parsed JSON body).
+    project_requests: list[tuple[str, str, Any]] = field(default_factory=list)
+    # When set, every /api/v2/projects* route answers this
+    # (status, code, message, details-or-None) envelope instead.
+    projects_error: tuple[int, str, str, dict | None] | None = None
+    # When set, POST /jobs answers 307 to this URL instead of creating a job.
+    jobs_redirect_to: str | None = None
     model_run_count: int = 0
     # The raw JSON body of the last model run — the partner model's *native*
     # input, with no `{model, arguments}` envelope around it, exactly as Router
@@ -640,9 +652,53 @@ def _make_handler(state: ServerState):
             # not — attached to a given request.
             state.last_auth_header = self.headers.get("Authorization", "")
             state.last_user_agent = self.headers.get("User-Agent", "")
+            self._record_project_header()
             if not state.require_auth:
                 return True
             return bool(state.last_auth_header)
+
+        def _record_project_header(self) -> None:
+            value = self.headers.get("X-Comfy-Project-ID")
+            state.last_project_header = value
+            state.project_headers.append((self.command, self.path, value))
+
+        def _serve_projects(self) -> bool:
+            """Answer an /api/v2/projects* route; ``True`` if the path was one."""
+            path = urlsplit(self.path).path
+            if not path.startswith("/api/v2/projects"):
+                return False
+            raw = self._read_body()
+            body = json.loads(raw) if raw else None
+            state.project_requests.append((self.command, self.path, body))
+            if state.projects_error is not None:
+                status, code, message, details = state.projects_error
+                error: dict[str, Any] = {"code": code, "message": message}
+                if details is not None:
+                    error["details"] = details
+                self._json(status, {"error": error})
+                return True
+            project = {"id": "p-1", "name": "Alpha", "description": None, "created_by": "u-0"}
+            if path == "/api/v2/projects" and self.command == "GET":
+                quota = {"max_active": 5, "active": 1, "can_create": True}
+                self._json(200, {"projects": [project], "quota": quota, "projects_in_use": 1})
+            elif path == "/api/v2/projects" and self.command == "POST":
+                self._json(201, {**project, "id": "p-new", **(body or {})})
+            elif (m := re.fullmatch(r"/api/v2/projects/([^/]+)", path)) and self.command == "GET":
+                self._json(200, {**project, "id": unquote(m.group(1))})
+            elif re.fullmatch(r"/api/v2/projects/[^/]+/members", path) and self.command == "GET":
+                members = [{"user_id": "u-0", "role": "project_admin", "email": "a@example.com"}]
+                self._json(200, {"members": members, "workspace_access": []})
+            elif m := re.fullmatch(r"/api/v2/projects/[^/]+/members/([^/]+)", path):
+                if self.command == "PUT":
+                    self._json(200, {"user_id": unquote(m.group(1)), **(body or {})})
+                elif self.command == "DELETE":
+                    self.send_response(204)
+                    self.end_headers()
+                else:
+                    self._err(405, "method_not_allowed")
+            else:
+                self._err(404, "not_found")
+            return True
 
         def _sso_refused(self) -> bool:
             """Answer 403 ``sso_required`` if the knob is set; ``True`` if it did."""
@@ -664,6 +720,7 @@ def _make_handler(state: ServerState):
 
         # -- HEAD --
         def do_HEAD(self) -> None:
+            self._record_project_header()
             m = re.match(r"/api/v2/assets/by-hash/(.+)$", self.path)
             if m:
                 state.head_count += 1
@@ -681,6 +738,8 @@ def _make_handler(state: ServerState):
                 return
             if self._sso_refused():
                 return
+            if self._serve_projects():
+                return
             m = re.match(r"/api/v2/assets/([^/]+)$", self.path)
             if m:
                 state.delete_count += 1
@@ -696,6 +755,8 @@ def _make_handler(state: ServerState):
                 self._err(401, "unauthorized", "no key")
                 return
             if self._sso_refused():
+                return
+            if self._serve_projects():
                 return
 
             m = re.match(r"/api/v2/assets/([^/]+)/content$", self.path)
@@ -916,6 +977,8 @@ def _make_handler(state: ServerState):
             if self._sso_refused():
                 self._read_body()
                 return
+            if self._serve_projects():
+                return
             # Comfy Router's queue cancel is a PUT (the contract's
             # `cancelRouterModelRequest`), so it is served here and nowhere
             # else: a POST to the same path is the wrong verb and gets a 404
@@ -935,6 +998,8 @@ def _make_handler(state: ServerState):
                 return
             if self._sso_refused():
                 self._read_body()
+                return
+            if self._serve_projects():
                 return
 
             if self.path == "/api/v2/assets":
@@ -1413,6 +1478,13 @@ def _make_handler(state: ServerState):
             self._json(status, payload, headers=headers)
 
         def _post_jobs(self) -> None:
+            if state.jobs_redirect_to:
+                self._read_body()
+                self.send_response(307)
+                self.send_header("Location", state.jobs_redirect_to)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             state.submit_count += 1
             body = json.loads(self._read_body() or b"{}")
             state.last_workflow = body.get("workflow")
