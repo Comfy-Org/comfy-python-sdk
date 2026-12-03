@@ -460,6 +460,8 @@ class ServerState:
     # When set, every /api/v2/projects* route answers this
     # (status, code, message, details-or-None) envelope instead.
     projects_error: tuple[int, str, str, dict | None] | None = None
+    # When set, POST /jobs answers 307 to this URL instead of creating a job.
+    jobs_redirect_to: str | None = None
     model_run_count: int = 0
     # The raw JSON body of the last model run — the partner model's *native*
     # input, with no `{model, arguments}` envelope around it, exactly as Router
@@ -1476,6 +1478,13 @@ def _make_handler(state: ServerState):
             self._json(status, payload, headers=headers)
 
         def _post_jobs(self) -> None:
+            if state.jobs_redirect_to:
+                self._read_body()
+                self.send_response(307)
+                self.send_header("Location", state.jobs_redirect_to)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             state.submit_count += 1
             body = json.loads(self._read_body() or b"{}")
             state.last_workflow = body.get("workflow")

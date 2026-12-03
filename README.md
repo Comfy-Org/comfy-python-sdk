@@ -446,7 +446,7 @@ update it can differ from the deployment's current id.
 
 > **Preview:** available to workspaces with Projects enabled. Elsewhere the
 > `client.projects` calls raise `Forbidden` with `code == "projects_not_available"`
-> ("Projects is not enabled for this workspace").
+> and a message that starts with "Projects is not enabled for this workspace".
 
 A project scopes where jobs run and where uploaded assets live. Pick one for the
 whole client, or per call:
@@ -467,7 +467,8 @@ job = client.run(wf, project_id="p-render")         # this job only
   string (`""`) counts as unset, so the call falls back to the client default,
   and with no default to the workspace's default project.
 - An asset handle's own `project_id` wins over the `submit`/`run` project, which
-  wins over the client default.
+  wins over the client default. A handle that is already committed keeps the
+  asset from its first project and is not re-uploaded into a later one.
 - The SDK sends the project as the `X-Comfy-Project-ID` header on job
   submission and on asset uploads and lookups only. It is not sent on other
   requests (downloads included) or to Comfy Router. Reads of an existing job

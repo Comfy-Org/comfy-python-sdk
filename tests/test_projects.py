@@ -8,6 +8,8 @@ client default. With no project anywhere no request carries it at all.
 
 from __future__ import annotations
 
+import io
+
 import pytest
 
 from comfy_low.transport import _Prepared
@@ -212,13 +214,51 @@ def test_dot_segments_refused_before_any_request(server, dot, name, call) -> Non
 
 
 @pytest.mark.parametrize("dot", [".", ".."])
-async def test_dot_segments_refused_async(server, dot) -> None:
+@pytest.mark.parametrize(("name", "call"), _DOT_CALLS, ids=[n for n, _ in _DOT_CALLS])
+async def test_dot_segments_refused_async(server, dot, name, call) -> None:
     async with AsyncComfy() as client:
         with pytest.raises(ValueError):
-            await client.projects.remove_member("p-1", dot)
-        with pytest.raises(ValueError):
-            await client.projects.get(dot)
+            await call(client.projects, dot)
     assert server.state.project_requests == []
+
+
+@pytest.mark.parametrize("bad", _BAD_IDS)
+async def test_bad_project_id_raises_before_any_request_async(server, bad, tmp_path) -> None:
+    path = tmp_path / "a.png"
+    path.write_bytes(b"x")
+    with pytest.raises(ValueError):
+        AsyncComfy(project_id=bad)
+    async with AsyncComfy() as client:
+        with pytest.raises(ValueError):
+            await client.submit(client.workflows.from_json(_GRAPH), project_id=bad)
+        with pytest.raises(ValueError):
+            client.assets.from_bytes(b"x", project_id=bad)
+        with pytest.raises(ValueError):
+            client.assets.from_file(path, project_id=bad)
+        with pytest.raises(ValueError):
+            client.assets.from_stream(io.BytesIO(b"x"), project_id=bad)
+        with pytest.raises(ValueError):
+            await client.assets.from_url(f"{server.base_url}/unused", project_id=bad)
+    assert server.state.project_headers == []
+    assert server.state.submit_count == 0
+
+
+def test_invalid_id_error_does_not_echo_the_value() -> None:
+    secret = "sk-live " + "z" * 20
+    with pytest.raises(ValueError) as info:
+        Comfy(api_key="k", project_id=secret)
+    assert secret not in str(info.value)
+    assert "length 28" in str(info.value)
+
+
+def test_jobs_redirect_keeps_project_header(server, second_server) -> None:
+    # Deliberate: like Idempotency-Key, the header follows a 307 from POST /jobs
+    # because only the trusted API origin can issue that redirect.
+    server.state.jobs_redirect_to = f"{second_server.base_url}/api/v2/jobs"
+    with Comfy() as client:
+        client.submit(client.workflows.from_json(_GRAPH), project_id="p-call")
+    assert second_server.state.submit_count == 1
+    assert second_server.state.last_project_header == "p-call"
 
 
 def test_path_segments_are_escaped(server) -> None:

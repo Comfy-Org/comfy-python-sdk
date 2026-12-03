@@ -167,6 +167,13 @@ _PROJECT_ID_RE = re.compile(r"[\x21-\x7e]{1,128}")
 _PROJECTS_PATH = "/projects"
 
 
+def _shape(value: object) -> str:
+    # Type and length only: a rejected id may be a pasted secret or carry control bytes.
+    if isinstance(value, str):
+        return f"a str of length {len(value)}"
+    return f"a {type(value).__name__}"
+
+
 def validate_project_id(project_id: str) -> str:
     """``project_id`` unchanged if it is 1-128 visible ASCII characters.
 
@@ -175,7 +182,9 @@ def validate_project_id(project_id: str) -> str:
     reach the wire.
     """
     if not isinstance(project_id, str) or not _PROJECT_ID_RE.fullmatch(project_id):
-        raise ValueError(f"project_id must be 1-128 visible ASCII characters; got {project_id!r}")
+        raise ValueError(
+            f"project_id must be 1-128 visible ASCII characters; got {_shape(project_id)}"
+        )
     return project_id
 
 
@@ -189,7 +198,9 @@ def optional_project_id(project_id: str | None) -> str | None:
 def _path_segment(name: str, value: str) -> str:
     # `.` and `..` would be collapsed by URL normalization into a different route.
     if not isinstance(value, str) or not value or value in (".", ".."):
-        raise ValueError(f"{name} must be a non-empty string other than '.' or '..'; got {value!r}")
+        raise ValueError(
+            f"{name} must be a non-empty string other than '.' or '..'; got {_shape(value)}"
+        )
     return quote(value, safe="")
 
 

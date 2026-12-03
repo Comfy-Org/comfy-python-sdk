@@ -23,6 +23,9 @@ the fuller account of each version, including verification notes.
   `remove_member(project_id, user_id)`. A workspace without Projects raises `Forbidden` with
   `code == "projects_not_available"` and the message "Projects is not enabled for this workspace";
   `permission_denied` and `project_frozen` are `Forbidden` too.
+- `permission_denied` now raises `Forbidden` on every route, not only on `client.projects` calls;
+  before, it arrived as a bare `ComfyError`. `Forbidden` is a `RouterError` subclass, so an
+  `except RouterError` handler now also catches it.
 - `created_at`, `started_at`, `completed_at`, `expires_at`, `progress`, `queue_position`,
   `metrics` and `urls` on `Job` and `AsyncJob`. The timestamps are timezone-aware `datetime`s
   (`started_at` and `completed_at` are `None` until the server sets them), so
