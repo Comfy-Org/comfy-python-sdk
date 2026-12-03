@@ -12,6 +12,17 @@ the fuller account of each version, including verification notes.
 
 ### Added
 
+- Projects support (preview; available to workspaces with Projects enabled). `Comfy(project_id=...)`
+  and `AsyncComfy(project_id=...)` set a default project, and `submit`, `run` and the
+  `client.assets.from_*` constructors take a per-call `project_id` that wins over it (`None` or
+  `""` means unset). The SDK sends it as `X-Comfy-Project-ID` only on job submission and asset
+  upload/lookup calls -- never on downloads or other reads, and never to Comfy Router. A project id
+  that is not 1-128 visible ASCII characters raises `ValueError` before any request. New
+  `client.projects` namespace: `list()`, `create(name, *, description=None)`, `get(project_id)`,
+  `list_members(project_id)`, `set_member(project_id, user_id, role)` and
+  `remove_member(project_id, user_id)`. A workspace without Projects raises `Forbidden` with
+  `code == "projects_not_available"` and the message "Projects is not enabled for this workspace";
+  `permission_denied` and `project_frozen` are `Forbidden` too.
 - `created_at`, `started_at`, `completed_at`, `expires_at`, `progress`, `queue_position`,
   `metrics` and `urls` on `Job` and `AsyncJob`. The timestamps are timezone-aware `datetime`s
   (`started_at` and `completed_at` are `None` until the server sets them), so

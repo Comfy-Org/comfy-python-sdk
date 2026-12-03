@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import asyncio
 import platform
+import re
 import secrets
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator, Mapping
@@ -158,6 +159,38 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 #: is 34 characters), short enough that a partner-controlled header cannot
 #: flood the log line or REPL echo that prints it.
 _CONTENT_TYPE_LIMIT = 128
+
+#: Request header naming the project a call acts in. Sent only by the four
+#: calls the server reads it on; see :meth:`_Prepared.project_headers`.
+PROJECT_ID_HEADER = "X-Comfy-Project-ID"
+_PROJECT_ID_RE = re.compile(r"[\x21-\x7e]{1,128}")
+_PROJECTS_PATH = "/projects"
+
+
+def validate_project_id(project_id: str) -> str:
+    """``project_id`` unchanged if it is 1-128 visible ASCII characters.
+
+    Raises ``ValueError`` otherwise, before any request is built: the value
+    goes into a header and a path segment, so a space or CR/LF must never
+    reach the wire.
+    """
+    if not isinstance(project_id, str) or not _PROJECT_ID_RE.fullmatch(project_id):
+        raise ValueError(f"project_id must be 1-128 visible ASCII characters; got {project_id!r}")
+    return project_id
+
+
+def optional_project_id(project_id: str | None) -> str | None:
+    """A validated project id, or ``None`` when ``project_id`` is ``None`` or empty."""
+    if project_id is None or project_id == "":
+        return None
+    return validate_project_id(project_id)
+
+
+def _path_segment(name: str, value: str) -> str:
+    # `.` and `..` would be collapsed by URL normalization into a different route.
+    if not isinstance(value, str) or not value or value in (".", ".."):
+        raise ValueError(f"{name} must be a non-empty string other than '.' or '..'; got {value!r}")
+    return quote(value, safe="")
 
 
 @dataclass(frozen=True)
@@ -662,9 +695,12 @@ class _Prepared:
         api_key: str | None,
         client_info: str | None = None,
         router_base_url: str = ROUTER_BASE_URL,
+        project_id: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
+        #: Default for :meth:`project_headers`.
+        self.project_id = optional_project_id(project_id)
         #: ``base_url`` with any userinfo redacted — what every ``repr`` shows.
         self.safe_base_url = redact_userinfo(self.base_url)
         self._base_origin = origin(self.base_url)
@@ -731,6 +767,17 @@ class _Prepared:
         if extra:
             h.update(extra)
         return h
+
+    def project_headers(self, project_id: str | None) -> dict[str, str]:
+        """``X-Comfy-Project-ID`` for one of the four calls the server reads it on.
+
+        The per-call value, else the client default; empty when neither is
+        set. Only job submission and the asset create/lookup calls add this:
+        any other request (a download especially, which redirects to a storage
+        host that would receive a custom header) must not carry it.
+        """
+        pid = optional_project_id(project_id) or self.project_id
+        return {PROJECT_ID_HEADER: pid} if pid else {}
 
     def parse_or_raise(self, resp: httpx.Response, ok: tuple[int, ...]) -> dict[str, Any]:
         if resp.status_code in ok:
@@ -1062,6 +1109,30 @@ def _jobs_list_path(
     return f"/jobs?{query}" if query else "/jobs"
 
 
+def _project_path(project_id: str, *rest: str) -> str:
+    segment = _path_segment("project_id", validate_project_id(project_id))
+    return "/".join((_PROJECTS_PATH, segment, *rest))
+
+
+def _member_path(project_id: str, user_id: str) -> str:
+    return _project_path(project_id, "members", _path_segment("user_id", user_id))
+
+
+def _project_body(name: str, description: str | None) -> dict[str, Any]:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string; got {name!r}")
+    body: dict[str, Any] = {"name": name}
+    if description is not None:
+        body["description"] = description
+    return body
+
+
+def _role_body(role: str) -> dict[str, Any]:
+    if not isinstance(role, str) or not role:
+        raise ValueError(f"role must be a non-empty string; got {role!r}")
+    return {"role": role}
+
+
 class ComfyLow:
     """Synchronous protocol bindings."""
 
@@ -1074,8 +1145,9 @@ class ComfyLow:
         timeout: float | None = 30.0,
         client_info: str | None = None,
         router_base_url: str = ROUTER_BASE_URL,
+        project_id: str | None = None,
     ) -> None:
-        self._p = _Prepared(base_url, api_key, client_info, router_base_url)
+        self._p = _Prepared(base_url, api_key, client_info, router_base_url, project_id)
         self._own_client = client is None
         self._client = client or httpx.Client(timeout=timeout, follow_redirects=True)
 
@@ -1202,9 +1274,11 @@ class ComfyLow:
         tags: list[str] | None = None,
         idempotency_key: str | None = None,
         file_size: int | None = None,
+        project_id: str | None = None,
         timeout: Any = _UNSET,
     ) -> Asset:
         """POST /api/v2/assets — streaming multipart upload."""
+        project_headers = self._p.project_headers(project_id)
         if file_size is None:
             file_size = _multipart.file_size_of(file)
         fields: list[tuple[str, str]] = [
@@ -1231,6 +1305,7 @@ class ComfyLow:
             headers["Content-Length"] = str(length)
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
+        headers.update(project_headers)
         resp = self.raw_request("POST", "/assets", headers=headers, content=body, timeout=timeout)
         data = self._p.parse_or_raise(resp, (200, 201, 202))
         return Asset.model_validate(data)
@@ -1241,6 +1316,7 @@ class ComfyLow:
         *,
         file_path: str | None = None,
         tags: list[str] | None = None,
+        project_id: str | None = None,
         timeout: Any = _UNSET,
     ) -> Asset:
         """POST /api/v2/assets/from-hash — dedup mint over existing bytes."""
@@ -1249,13 +1325,26 @@ class ComfyLow:
             payload["file_path"] = file_path
         if tags is not None:
             payload["tags"] = tags
-        resp = self.raw_request("POST", "/assets/from-hash", json=payload, timeout=timeout)
+        resp = self.raw_request(
+            "POST",
+            "/assets/from-hash",
+            headers=self._p.project_headers(project_id),
+            json=payload,
+            timeout=timeout,
+        )
         data = self._p.parse_or_raise(resp, (200, 201))
         return Asset.model_validate(data)
 
-    def head_asset_by_hash(self, hash: str, *, timeout: Any = _UNSET) -> bool:
+    def head_asset_by_hash(
+        self, hash: str, *, project_id: str | None = None, timeout: Any = _UNSET
+    ) -> bool:
         """HEAD /api/v2/assets/by-hash/{hash} — existence probe."""
-        resp = self.raw_request("HEAD", f"/assets/by-hash/{hash}", timeout=timeout)
+        resp = self.raw_request(
+            "HEAD",
+            f"/assets/by-hash/{hash}",
+            headers=self._p.project_headers(project_id),
+            timeout=timeout,
+        )
         if resp.status_code == 200:
             return True
         if resp.status_code == 404:
@@ -1337,6 +1426,7 @@ class ComfyLow:
         idempotency_key: str | None = None,
         extra_data: dict[str, Any] | None = None,
         metadata: Mapping[str, str] | None = None,
+        project_id: str | None = None,
         timeout: Any = _UNSET,
     ) -> Job:
         """POST /api/v2/jobs.
@@ -1348,7 +1438,7 @@ class ComfyLow:
         send one. ``metadata`` (string labels stored on the job) is also a
         sibling, sent as given and omitted when ``None`` or empty.
         """
-        headers: dict[str, str] = {}
+        headers = self._p.project_headers(project_id)
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         resp = self.raw_request(
@@ -1432,6 +1522,48 @@ class ComfyLow:
         )
         resp = self.raw_request("GET", path, timeout=timeout)
         return JobWorkflowResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
+
+    # -- projects (preview) -----------------------------------------------
+    # Not in spec/openapi.yaml yet, so outside OPERATION_IDS; routes live under
+    # _PROJECTS_PATH alone so the spec sync that adds them is a one-place change.
+    def list_projects(self, *, timeout: Any = _UNSET) -> dict[str, Any]:
+        """GET /api/v2/projects — the raw ``{projects, quota, ...}`` body."""
+        resp = self.raw_request("GET", _PROJECTS_PATH, timeout=timeout)
+        return self._p.parse_or_raise(resp, (200,))
+
+    def create_project(
+        self, name: str, *, description: str | None = None, timeout: Any = _UNSET
+    ) -> dict[str, Any]:
+        """POST /api/v2/projects — the created project."""
+        resp = self.raw_request(
+            "POST", _PROJECTS_PATH, json=_project_body(name, description), timeout=timeout
+        )
+        return self._p.parse_or_raise(resp, (200, 201))
+
+    def get_project(self, project_id: str, *, timeout: Any = _UNSET) -> dict[str, Any]:
+        """GET /api/v2/projects/{project_id}."""
+        resp = self.raw_request("GET", _project_path(project_id), timeout=timeout)
+        return self._p.parse_or_raise(resp, (200,))
+
+    def list_project_members(self, project_id: str, *, timeout: Any = _UNSET) -> dict[str, Any]:
+        """GET /api/v2/projects/{project_id}/members — the raw ``{members, ...}`` body."""
+        resp = self.raw_request("GET", _project_path(project_id, "members"), timeout=timeout)
+        return self._p.parse_or_raise(resp, (200,))
+
+    def put_project_member(
+        self, project_id: str, user_id: str, role: str, *, timeout: Any = _UNSET
+    ) -> dict[str, Any]:
+        """PUT /api/v2/projects/{project_id}/members/{user_id} — add or re-role."""
+        path = _member_path(project_id, user_id)
+        resp = self.raw_request("PUT", path, json=_role_body(role), timeout=timeout)
+        return self._p.parse_or_raise(resp, (200, 201))
+
+    def delete_project_member(
+        self, project_id: str, user_id: str, *, timeout: Any = _UNSET
+    ) -> None:
+        """DELETE /api/v2/projects/{project_id}/members/{user_id}."""
+        resp = self.raw_request("DELETE", _member_path(project_id, user_id), timeout=timeout)
+        self._p.parse_or_raise(resp, (200, 204))
 
     # -- models -----------------------------------------------------------
     def post_model_run(
@@ -1665,8 +1797,9 @@ class AsyncComfyLow:
         timeout: float | None = 30.0,
         client_info: str | None = None,
         router_base_url: str = ROUTER_BASE_URL,
+        project_id: str | None = None,
     ) -> None:
-        self._p = _Prepared(base_url, api_key, client_info, router_base_url)
+        self._p = _Prepared(base_url, api_key, client_info, router_base_url, project_id)
         self._own_client = client is None
         self._client = client or httpx.AsyncClient(timeout=timeout, follow_redirects=True)
 
@@ -1775,8 +1908,10 @@ class AsyncComfyLow:
         tags: list[str] | None = None,
         idempotency_key: str | None = None,
         file_size: int | None = None,
+        project_id: str | None = None,
         timeout: Any = _UNSET,
     ) -> Asset:
+        project_headers = self._p.project_headers(project_id)
         if file_size is None:
             file_size = _multipart.file_size_of(file)
         fields: list[tuple[str, str]] = [
@@ -1802,6 +1937,7 @@ class AsyncComfyLow:
             headers["Content-Length"] = str(length)
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
+        headers.update(project_headers)
         # AsyncClient requires an async-iterable body: build_multipart only ever
         # produces a sync generator (file reads are inherently sync), so bridge
         # it — see _async_multipart_body — instead of handing httpx a sync
@@ -1822,6 +1958,7 @@ class AsyncComfyLow:
         *,
         file_path: str | None = None,
         tags: list[str] | None = None,
+        project_id: str | None = None,
         timeout: Any = _UNSET,
     ) -> Asset:
         payload: dict[str, Any] = {"hash": hash}
@@ -1829,12 +1966,25 @@ class AsyncComfyLow:
             payload["file_path"] = file_path
         if tags is not None:
             payload["tags"] = tags
-        resp = await self.raw_request("POST", "/assets/from-hash", json=payload, timeout=timeout)
+        resp = await self.raw_request(
+            "POST",
+            "/assets/from-hash",
+            headers=self._p.project_headers(project_id),
+            json=payload,
+            timeout=timeout,
+        )
         data = self._p.parse_or_raise(resp, (200, 201))
         return Asset.model_validate(data)
 
-    async def head_asset_by_hash(self, hash: str, *, timeout: Any = _UNSET) -> bool:
-        resp = await self.raw_request("HEAD", f"/assets/by-hash/{hash}", timeout=timeout)
+    async def head_asset_by_hash(
+        self, hash: str, *, project_id: str | None = None, timeout: Any = _UNSET
+    ) -> bool:
+        resp = await self.raw_request(
+            "HEAD",
+            f"/assets/by-hash/{hash}",
+            headers=self._p.project_headers(project_id),
+            timeout=timeout,
+        )
         if resp.status_code == 200:
             return True
         if resp.status_code == 404:
@@ -1897,10 +2047,11 @@ class AsyncComfyLow:
         idempotency_key: str | None = None,
         extra_data: dict[str, Any] | None = None,
         metadata: Mapping[str, str] | None = None,
+        project_id: str | None = None,
         timeout: Any = _UNSET,
     ) -> Job:
         """POST /api/v2/jobs — see the sync ``post_jobs`` for ``extra_data`` and ``metadata``."""
-        headers: dict[str, str] = {}
+        headers = self._p.project_headers(project_id)
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         resp = await self.raw_request(
@@ -1970,6 +2121,42 @@ class AsyncComfyLow:
         )
         resp = await self.raw_request("GET", path, timeout=timeout)
         return JobWorkflowResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
+
+    # -- projects (preview; mirrors :class:`ComfyLow`) ----------------------
+    async def list_projects(self, *, timeout: Any = _UNSET) -> dict[str, Any]:
+        resp = await self.raw_request("GET", _PROJECTS_PATH, timeout=timeout)
+        return self._p.parse_or_raise(resp, (200,))
+
+    async def create_project(
+        self, name: str, *, description: str | None = None, timeout: Any = _UNSET
+    ) -> dict[str, Any]:
+        resp = await self.raw_request(
+            "POST", _PROJECTS_PATH, json=_project_body(name, description), timeout=timeout
+        )
+        return self._p.parse_or_raise(resp, (200, 201))
+
+    async def get_project(self, project_id: str, *, timeout: Any = _UNSET) -> dict[str, Any]:
+        resp = await self.raw_request("GET", _project_path(project_id), timeout=timeout)
+        return self._p.parse_or_raise(resp, (200,))
+
+    async def list_project_members(
+        self, project_id: str, *, timeout: Any = _UNSET
+    ) -> dict[str, Any]:
+        resp = await self.raw_request("GET", _project_path(project_id, "members"), timeout=timeout)
+        return self._p.parse_or_raise(resp, (200,))
+
+    async def put_project_member(
+        self, project_id: str, user_id: str, role: str, *, timeout: Any = _UNSET
+    ) -> dict[str, Any]:
+        path = _member_path(project_id, user_id)
+        resp = await self.raw_request("PUT", path, json=_role_body(role), timeout=timeout)
+        return self._p.parse_or_raise(resp, (200, 201))
+
+    async def delete_project_member(
+        self, project_id: str, user_id: str, *, timeout: Any = _UNSET
+    ) -> None:
+        resp = await self.raw_request("DELETE", _member_path(project_id, user_id), timeout=timeout)
+        self._p.parse_or_raise(resp, (200, 204))
 
     # -- models -----------------------------------------------------------
     async def post_model_run(

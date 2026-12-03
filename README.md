@@ -442,6 +442,62 @@ not issue raises `ComfyError` with `code == "invalid_cursor"`. A job's
 `deployment_id` names the deployment copy that ran it, so after a deployment
 update it can differ from the deployment's current id.
 
+## Projects (preview)
+
+> **Preview:** available to workspaces with Projects enabled. Elsewhere the
+> `client.projects` calls raise `Forbidden` with `code == "projects_not_available"`
+> ("Projects is not enabled for this workspace").
+
+A project scopes where jobs run and where uploaded assets live. Pick one for the
+whole client, or per call:
+
+```python
+from comfy_sdk import Comfy
+
+client = Comfy(project_id="p-...")                  # default for this client
+
+wf = client.workflows.from_file("workflow_api.json")
+photo = client.assets.from_file("photo.png", project_id="p-other")  # this asset only
+wf.set_input("10", "image", photo)
+
+job = client.run(wf, project_id="p-render")         # this job only
+```
+
+- A per-call `project_id` wins over the client default. `None` or an empty
+  string (`""`) counts as unset, so the call falls back to the client default,
+  and with no default to the workspace's default project.
+- An asset handle's own `project_id` wins over the `submit`/`run` project, which
+  wins over the client default.
+- The SDK sends the project as the `X-Comfy-Project-ID` header on job
+  submission and on asset uploads and lookups only. It is not sent on other
+  requests (downloads included) or to Comfy Router. Reads of an existing job
+  find it in the project it was created in.
+- A project id must be 1 to 128 visible ASCII characters. Anything else raises
+  `ValueError` before a request is made, as does `.` or `..` as a project or
+  user id in a `client.projects` call.
+
+Manage projects and their members through `client.projects` (`AsyncComfy` has
+the same methods, awaited):
+
+```python
+listing = client.projects.list()                    # ProjectList: .projects, .quota
+project = client.projects.create("Spring campaign", description="Hero shots")
+project = client.projects.get(project.id)
+
+members = client.projects.list_members(project.id)  # ProjectMemberList: .members
+client.projects.set_member(project.id, "user-id", "editor")  # add, or change role
+client.projects.remove_member(project.id, "user-id")
+```
+
+`Project` and `ProjectMember` type `id`, `name`, `description`, `user_id` and
+`role`, and keep any other field the server sends on `model_extra`. Roles are
+plain strings (`"viewer"`, `"editor"`, `"project_admin"`). Refusals map to the
+usual exceptions with the wire `code` kept: `Forbidden` for
+`projects_not_available`, `permission_denied` and `project_frozen`; `NotFound`
+for a project that is missing or not visible to you; `ComfyError` for
+`project_name_taken`, `project_limit_reached`, `not_workspace_member` and
+`project_id_invalid`.
+
 ## Downloading outputs
 
 A finished job exposes its results as `Output` handles — `job.outputs`, or

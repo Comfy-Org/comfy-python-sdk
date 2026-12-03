@@ -80,6 +80,15 @@ from .model_requests import (
 )
 from .models import BinaryResult
 from .outputs import AsyncOutput, DownloadUrl, Output
+from .projects import (
+    AsyncProjects,
+    Project,
+    ProjectList,
+    ProjectMember,
+    ProjectMemberList,
+    ProjectQuota,
+    Projects,
+)
 from .retry import DEFAULT_RETRY, NO_RETRY, RetryPolicy
 from .workflows import Workflow, WorkflowFactory
 
@@ -122,6 +131,14 @@ __all__ = [
     "AsyncJob",
     "JobSummary",
     "JobWorkflow",
+    # projects (preview)
+    "Projects",
+    "AsyncProjects",
+    "Project",
+    "ProjectList",
+    "ProjectMember",
+    "ProjectMemberList",
+    "ProjectQuota",
     # queued model requests
     "RequestHandle",
     "AsyncRequestHandle",

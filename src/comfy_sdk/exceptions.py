@@ -197,6 +197,15 @@ _BY_CODE: dict[str, type[ComfyError]] = {
     # `Forbidden` is a Router bucket class and that surface is one class per
     # bucket, which `sso_required` is not.
     "sso_required": Forbidden,
+    # Projects refusals: `code` keeps the wire value, the class is the remedy.
+    "projects_not_available": Forbidden,
+    "permission_denied": Forbidden,
+    "project_frozen": Forbidden,
+}
+
+#: Messages for codes whose server text alone does not say what to do.
+_MESSAGE_BY_CODE: dict[str, str] = {
+    "projects_not_available": "Projects is not enabled for this workspace",
 }
 
 
@@ -266,6 +275,9 @@ def to_sdk_error(exc: ApiError) -> ComfyError:
             request_id=exc.request_id,
             organization_id=exc.organization_id,
         )
+    message = str(exc)
+    if exc.code in _MESSAGE_BY_CODE:
+        message = f"{_MESSAGE_BY_CODE[exc.code]}: {message}"
     cls = _class_for(exc)
     if issubclass(cls, RouterError):
         # `RouterError` spells the bucket `error_type` rather than `code` (it
@@ -290,7 +302,7 @@ def to_sdk_error(exc: ApiError) -> ComfyError:
         # `code` while `error_type` stays inside the closed set. The base
         # `RouterError` has no bucket and carries the unknown one it was sent.
         return cls(
-            str(exc),
+            message,
             error_type=cls.error_type or exc.code,
             code=exc.code,
             http_status=exc.http_status,
@@ -319,7 +331,7 @@ def to_sdk_error(exc: ApiError) -> ComfyError:
     # including the four both surfaces spell alike, so the entries are
     # forwarded above.
     return cls(
-        str(exc),
+        message,
         code=exc.code,
         http_status=exc.http_status,
         details=exc.details,

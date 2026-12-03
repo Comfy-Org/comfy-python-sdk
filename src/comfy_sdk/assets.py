@@ -23,7 +23,7 @@ from typing import BinaryIO
 import httpx
 
 from comfy_low.models import Asset as LowAsset
-from comfy_low.transport import AsyncComfyLow, ComfyLow
+from comfy_low.transport import AsyncComfyLow, ComfyLow, optional_project_id
 
 from . import _core, _hashing
 from .exceptions import translating
@@ -56,7 +56,8 @@ def _guess_content_type(name: str | None) -> str:
 class _AssetBase:
     _is_comfy_asset = True
 
-    def __init__(self, source: _Source) -> None:
+    def __init__(self, source: _Source, project_id: str | None = None) -> None:
+        self._project_id = optional_project_id(project_id)
         self._content_type = source.content_type
         self._file_path = source.file_path
         self._hasher = source.hasher
@@ -117,18 +118,25 @@ class _AssetBase:
 class Asset(_AssetBase):
     """A lazy asset handle bound to the synchronous client."""
 
-    def __init__(self, low: ComfyLow, source: _Source) -> None:
-        super().__init__(source)
+    def __init__(self, low: ComfyLow, source: _Source, project_id: str | None = None) -> None:
+        super().__init__(source, project_id)
         self._low = low
 
     def commit(self) -> str:
         """Force the hash/dedup/upload now; return the asset UUID."""
+        return self._commit(None)
+
+    def _commit(self, fallback_project_id: str | None) -> str:
+        # The handle's own project wins; a submit's project is the fallback.
         if self._id is not None:
             return self._id
+        project_id = self._project_id or fallback_project_id
         digest = self.hash
         with translating():
-            if self._low.head_asset_by_hash(digest):
-                asset = self._low.asset_from_hash(digest, file_path=self._file_path)
+            if self._low.head_asset_by_hash(digest, project_id=project_id):
+                asset = self._low.asset_from_hash(
+                    digest, file_path=self._file_path, project_id=project_id
+                )
             else:
                 fh, size = self._opener()
                 try:
@@ -139,6 +147,7 @@ class Asset(_AssetBase):
                         expected_hash=digest,
                         idempotency_key=self._idempotency_key,
                         file_size=size,
+                        project_id=project_id,
                     )
                 finally:
                     fh.close()
@@ -191,17 +200,23 @@ class Asset(_AssetBase):
 class AsyncAsset(_AssetBase):
     """A lazy asset handle bound to the asynchronous client."""
 
-    def __init__(self, low: AsyncComfyLow, source: _Source) -> None:
-        super().__init__(source)
+    def __init__(self, low: AsyncComfyLow, source: _Source, project_id: str | None = None) -> None:
+        super().__init__(source, project_id)
         self._low = low
 
     async def commit(self) -> str:
+        return await self._commit(None)
+
+    async def _commit(self, fallback_project_id: str | None) -> str:
         if self._id is not None:
             return self._id
+        project_id = self._project_id or fallback_project_id
         digest = self.hash
         with translating():
-            if await self._low.head_asset_by_hash(digest):
-                asset = await self._low.asset_from_hash(digest, file_path=self._file_path)
+            if await self._low.head_asset_by_hash(digest, project_id=project_id):
+                asset = await self._low.asset_from_hash(
+                    digest, file_path=self._file_path, project_id=project_id
+                )
             else:
                 fh, size = self._opener()
                 try:
@@ -212,6 +227,7 @@ class AsyncAsset(_AssetBase):
                         expected_hash=digest,
                         idempotency_key=self._idempotency_key,
                         file_size=size,
+                        project_id=project_id,
                     )
                 finally:
                     fh.close()
@@ -272,8 +288,8 @@ class AssetFactory:
     def __init__(self, low: ComfyLow) -> None:
         self._low = low
 
-    def from_file(self, path: str | PathLike[str]) -> Asset:
-        return Asset(self._low, _file_source(path))
+    def from_file(self, path: str | PathLike[str], *, project_id: str | None = None) -> Asset:
+        return Asset(self._low, _file_source(path), project_id)
 
     def from_bytes(
         self,
@@ -281,8 +297,9 @@ class AssetFactory:
         *,
         filename: str | None = None,
         content_type: str | None = None,
+        project_id: str | None = None,
     ) -> Asset:
-        return Asset(self._low, _bytes_source(data, filename, content_type))
+        return Asset(self._low, _bytes_source(data, filename, content_type), project_id)
 
     def from_stream(
         self,
@@ -290,20 +307,22 @@ class AssetFactory:
         *,
         filename: str | None = None,
         content_type: str | None = None,
+        project_id: str | None = None,
     ) -> Asset:
         # A stream needs a full pass to hash; buffer it so the dedup probe can run
         # before upload and the bytes can be re-read for the upload itself.
         data = stream.read()
-        return Asset(self._low, _bytes_source(data, filename, content_type))
+        return Asset(self._low, _bytes_source(data, filename, content_type), project_id)
 
-    def from_url(self, url: str) -> Asset:
+    def from_url(self, url: str, *, project_id: str | None = None) -> Asset:
         # Client-side download (not a server-side fetch): the bytes must transit
         # the same blake3 -> dedup -> upload pipeline as every other source.
+        project_id = optional_project_id(project_id)
         resp = httpx.get(url, follow_redirects=True)
         resp.raise_for_status()
         filename = basename(httpx.URL(url).path) or "download.bin"
         ct = resp.headers.get("Content-Type", "").split(";")[0] or None
-        return Asset(self._low, _bytes_source(resp.content, filename, ct))
+        return Asset(self._low, _bytes_source(resp.content, filename, ct), project_id)
 
     def get(self, asset_id: str) -> Asset:
         """Rehydrate an already-committed asset by UUID."""
@@ -325,8 +344,8 @@ class AsyncAssetFactory:
     def __init__(self, low: AsyncComfyLow) -> None:
         self._low = low
 
-    def from_file(self, path: str | PathLike[str]) -> AsyncAsset:
-        return AsyncAsset(self._low, _file_source(path))
+    def from_file(self, path: str | PathLike[str], *, project_id: str | None = None) -> AsyncAsset:
+        return AsyncAsset(self._low, _file_source(path), project_id)
 
     def from_bytes(
         self,
@@ -334,8 +353,9 @@ class AsyncAssetFactory:
         *,
         filename: str | None = None,
         content_type: str | None = None,
+        project_id: str | None = None,
     ) -> AsyncAsset:
-        return AsyncAsset(self._low, _bytes_source(data, filename, content_type))
+        return AsyncAsset(self._low, _bytes_source(data, filename, content_type), project_id)
 
     def from_stream(
         self,
@@ -343,18 +363,20 @@ class AsyncAssetFactory:
         *,
         filename: str | None = None,
         content_type: str | None = None,
+        project_id: str | None = None,
     ) -> AsyncAsset:
         data = stream.read()
-        return AsyncAsset(self._low, _bytes_source(data, filename, content_type))
+        return AsyncAsset(self._low, _bytes_source(data, filename, content_type), project_id)
 
-    async def from_url(self, url: str) -> AsyncAsset:
+    async def from_url(self, url: str, *, project_id: str | None = None) -> AsyncAsset:
+        project_id = optional_project_id(project_id)
         async with httpx.AsyncClient(follow_redirects=True) as client:
             resp = await client.get(url)
             resp.raise_for_status()
             content = resp.content
         filename = basename(httpx.URL(url).path) or "download.bin"
         ct = resp.headers.get("Content-Type", "").split(";")[0] or None
-        return AsyncAsset(self._low, _bytes_source(content, filename, ct))
+        return AsyncAsset(self._low, _bytes_source(content, filename, ct), project_id)
 
     async def get(self, asset_id: str) -> AsyncAsset:
         with translating():
