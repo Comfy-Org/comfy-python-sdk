@@ -177,7 +177,11 @@ class WorkflowInterface:
 
     @classmethod
     def from_manifest(
-        cls, manifest: Mapping[str, Any], graph: Mapping[str, Any] | None = None
+        cls,
+        manifest: Mapping[str, Any],
+        graph: Mapping[str, Any] | None = None,
+        *,
+        display_names: Mapping[str, str] | None = None,
     ) -> WorkflowInterface:
         """Parse a ``comfy_interface`` manifest.
 
@@ -186,11 +190,15 @@ class WorkflowInterface:
         falls back to detection. Raises :class:`InvalidInterface` naming the
         bad field.
         """
-        return _parse_manifest(manifest, graph, origin="comfy_interface")
+        return _parse_manifest(manifest, graph, display_names, origin="comfy_interface")
 
     @classmethod
     def from_comfy_unreal(
-        cls, manifest: Mapping[str, Any], graph: Mapping[str, Any] | None = None
+        cls,
+        manifest: Mapping[str, Any],
+        graph: Mapping[str, Any] | None = None,
+        *,
+        display_names: Mapping[str, str] | None = None,
     ) -> WorkflowInterface:
         """Convert a ``comfy_unreal`` (version 1) manifest.
 
@@ -199,11 +207,17 @@ class WorkflowInterface:
         ``slot`` becomes a ``role``, and Unreal-only sources are prefixed
         ``unreal.``.
         """
-        return _parse_manifest(_convert_unreal(manifest), graph, origin="comfy_unreal")
+        return _parse_manifest(
+            _convert_unreal(manifest), graph, display_names, origin="comfy_unreal"
+        )
 
     @classmethod
     def from_linear_data(
-        cls, linear_data: Mapping[str, Any], graph: Mapping[str, Any]
+        cls,
+        linear_data: Mapping[str, Any],
+        graph: Mapping[str, Any],
+        *,
+        display_names: Mapping[str, str] | None = None,
     ) -> WorkflowInterface:
         """Build an interface from App Mode's ``linearData`` and the graph.
 
@@ -211,7 +225,7 @@ class WorkflowInterface:
         type. Any other becomes an input named ``<widget>_<node_id>``, typed
         from its value in the graph.
         """
-        return _from_linear_data(linear_data, graph)
+        return _from_linear_data(linear_data, graph, display_names)
 
     @classmethod
     def detect(
@@ -228,26 +242,38 @@ class WorkflowInterface:
 
     @classmethod
     def resolve(
-        cls, graph: Mapping[str, Any], extra: Mapping[str, Any] | None = None
+        cls,
+        graph: Mapping[str, Any],
+        extra: Mapping[str, Any] | None = None,
+        *,
+        display_names: Mapping[str, str] | None = None,
     ) -> WorkflowInterface:
         """The interface for ``graph``, from the first source ``extra`` carries.
 
         ``extra`` is a canvas save's ``extra`` object, or a wrapper file's
         top level: anything that may hold ``comfy_interface``,
         ``comfy_unreal`` or ``linearData``. Without any of them, the interface
-        is detected from the graph.
+        is detected from the graph. ``display_names`` (class name to default
+        title, from a node catalog) makes every detection step exact.
         """
         extra = extra or {}
+        names = display_names
         manifest = extra.get(MANIFEST_KEY)
         if manifest is not None:
-            return cls.from_manifest(_require_mapping(manifest, MANIFEST_KEY), graph)
+            return cls.from_manifest(
+                _require_mapping(manifest, MANIFEST_KEY), graph, display_names=names
+            )
         unreal = extra.get(UNREAL_MANIFEST_KEY)
         if unreal is not None:
-            return cls.from_comfy_unreal(_require_mapping(unreal, UNREAL_MANIFEST_KEY), graph)
+            return cls.from_comfy_unreal(
+                _require_mapping(unreal, UNREAL_MANIFEST_KEY), graph, display_names=names
+            )
         linear = extra.get(LINEAR_DATA_KEY)
         if linear is not None:
-            return cls.from_linear_data(_require_mapping(linear, LINEAR_DATA_KEY), graph)
-        return cls.detect(graph)
+            return cls.from_linear_data(
+                _require_mapping(linear, LINEAR_DATA_KEY), graph, display_names=names
+            )
+        return cls.detect(graph, display_names=names)
 
 
 def _lookup(items: Iterable[Any], name: str) -> Any:
@@ -541,7 +567,11 @@ def _parse_presets(raw: list[Any] | None, inputs: tuple[InterfaceInput, ...]) ->
 
 
 def _parse_manifest(
-    manifest: Mapping[str, Any], graph: Mapping[str, Any] | None, *, origin: str
+    manifest: Mapping[str, Any],
+    graph: Mapping[str, Any] | None,
+    display_names: Mapping[str, str] | None,
+    *,
+    origin: str,
 ) -> WorkflowInterface:
     version = manifest.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
@@ -553,7 +583,7 @@ def _parse_manifest(
     raw_outputs = _list(manifest, "outputs", "")
     detected: tuple[tuple[InterfaceInput, ...], tuple[InterfaceOutput, ...]] | None = None
     if graph is not None and (raw_inputs is None or raw_outputs is None):
-        detected = _detect(graph)
+        detected = _detect(graph, display_names)
 
     if raw_inputs is not None:
         inputs = tuple(
@@ -997,9 +1027,11 @@ def _linear_pair(raw: Any) -> tuple[str, str] | None:
 
 
 def _from_linear_data(
-    linear_data: Mapping[str, Any], graph: Mapping[str, Any]
+    linear_data: Mapping[str, Any],
+    graph: Mapping[str, Any],
+    display_names: Mapping[str, str] | None = None,
 ) -> WorkflowInterface:
-    detected_inputs, detected_outputs = _detect(graph)
+    detected_inputs, detected_outputs = _detect(graph, display_names)
     by_widget = {(i.node_id, i.input): i for i in detected_inputs}
     by_node = {o.node_id: o for o in detected_outputs}
 

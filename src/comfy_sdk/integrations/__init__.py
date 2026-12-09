@@ -10,6 +10,8 @@ The layer wraps the core client rather than extending it. Today it provides:
 * :class:`WorkflowInterface`: named, typed inputs and outputs for a workflow,
   read from a ``comfy_interface`` manifest, a ``comfy_unreal`` manifest, App
   Mode's ``linearData``, or detected from the graph.
+* :class:`BoundWorkflow`: a workflow file loaded with its interface, so
+  inputs are set by name and each run gets fresh random seeds.
 """
 
 from __future__ import annotations
@@ -23,14 +25,18 @@ from .interface import (
     Preset,
     WorkflowInterface,
 )
+from .workflow import SEED_LIMIT, BoundWorkflow, Materialized
 
 __all__ = [
+    "SEED_LIMIT",
+    "BoundWorkflow",
     "INPUT_TYPES",
     "OUTPUT_KINDS",
     "InterfaceInput",
     "InterfaceOutput",
     "InvalidInputValue",
     "InvalidInterface",
+    "Materialized",
     "Preset",
     "UnknownInput",
     "WorkflowInterface",
