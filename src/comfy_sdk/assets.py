@@ -90,6 +90,11 @@ class _AssetBase:
                 "create a new handle to use these bytes in this project"
             )
 
+    def _precheck_job(self, job_project_id: str | None) -> None:
+        """Every check a placing commit makes, with no request and no state change."""
+        self._check_job_project(job_project_id)
+        self._check_project(job_project_id)
+
     def _check_job_project(self, job_project_id: str | None) -> None:
         """Refuse a handle whose own project is not the job's: a job reads only
         assets in its own project."""

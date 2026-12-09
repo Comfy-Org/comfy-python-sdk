@@ -20,7 +20,8 @@ the fuller account of each version, including verification notes.
   reads, and never to Comfy Router. A project id that is not 1-128 visible ASCII characters raises
   `ValueError` before any request. An asset handle's own `project_id` must match the job's
   project in `submit`/`run`, else `ValueError` (`asset_project_mismatch`) before any request,
-  since a job reads only assets in its own project. An asset handle belongs to the project it was committed into
+  since a job reads only assets in its own project; a job that names no project refuses every
+  handle with its own `project_id`. An asset handle belongs to the project it was committed into
   or first tried to upload into; using it in another project raises `ValueError`
   (`asset_project_mismatch`) without uploading. List, tag and clear calls are
   not project-scoped. New

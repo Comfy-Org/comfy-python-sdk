@@ -161,6 +161,42 @@ def test_handle_own_project_matches_the_client_default(server) -> None:
     assert _jobs_headers(server) == ["p-asset"]
 
 
+def test_a_later_mismatched_handle_stops_earlier_uploads(server) -> None:
+    with Comfy() as client:
+        first = client.assets.from_bytes(b"one", filename="a.png")
+        other = client.assets.from_bytes(b"two", filename="b.png", project_id="p-other")
+        wf = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"a": first, "b": other}}}
+        )
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            client.submit(wf, project_id="p-job")
+        assert server.state.project_headers == []
+        assert first.id is None
+        lone = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"a": first}}}
+        )
+        client.submit(lone, project_id="p-job")  # unbound, so it can still go there
+    assert _jobs_headers(server) == ["p-job"]
+
+
+async def test_async_a_later_mismatched_handle_stops_earlier_uploads(server) -> None:
+    async with AsyncComfy() as client:
+        first = client.assets.from_bytes(b"one", filename="a.png")
+        other = client.assets.from_bytes(b"two", filename="b.png", project_id="p-other")
+        wf = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"a": first, "b": other}}}
+        )
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            await client.submit(wf, project_id="p-job")
+        assert server.state.project_headers == []
+        assert first.id is None
+        lone = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"a": first}}}
+        )
+        await client.submit(lone, project_id="p-job")
+    assert _jobs_headers(server) == ["p-job"]
+
+
 async def test_async_handle_own_project_must_match_the_job(server) -> None:
     async with AsyncComfy() as client:
         own = client.assets.from_bytes(b"one", filename="a.png", project_id="p-asset")
