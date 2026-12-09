@@ -18,6 +18,8 @@ The layer wraps the core client rather than extending it. Today it provides:
   comfy-api-proxy in front of it (the proxy needs the ``local`` extra).
 * :meth:`Session.preflight` and ``allow_spend=False``: check a workflow
   against a backend, and refuse Partner Node spend, before any job exists.
+* :class:`BoundModel`: a Comfy Router model with the same interface, from its
+  published schema (``session.bind_model(model)``).
 * :class:`HostBridge`: run calls off a host app's main thread and get results
   back on it.
 * :class:`Session` / :class:`AsyncSession`: run a bound workflow on a backend
@@ -46,6 +48,7 @@ from .interface import (
     WorkflowInterface,
 )
 from .local import LocalInstall, ProxyProcess, discover_local, start_proxy
+from .model import BoundModel, ModelOutput, ModelRun
 from .preflight import Preflight
 from .session import AsyncIntegrationJob, AsyncSession, IntegrationJob, Session
 from .workflow import SEED_LIMIT, BoundWorkflow, Materialized
@@ -58,6 +61,7 @@ __all__ = [
     "SEED_LIMIT",
     "AsyncIntegrationJob",
     "AsyncSession",
+    "BoundModel",
     "BoundWorkflow",
     "HostBridge",
     "INPUT_TYPES",
@@ -69,6 +73,8 @@ __all__ = [
     "InvalidInterface",
     "LocalInstall",
     "Materialized",
+    "ModelOutput",
+    "ModelRun",
     "NodeCatalog",
     "Preflight",
     "Preset",

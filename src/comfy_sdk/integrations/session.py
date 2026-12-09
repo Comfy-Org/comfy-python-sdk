@@ -21,7 +21,7 @@ and values it ran with, so a result can be read by its interface name
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator, Mapping
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, overload
 
 import httpx
 
@@ -35,6 +35,8 @@ from ._catalog import NodeCatalog, is_loopback
 from .backends import Backend
 from .errors import SpendNotAllowed
 from .interface import WorkflowInterface
+from .model import BoundModel, ModelRun
+from .partner import BINDINGS, interface_from_partner_node
 from .preflight import (
     CHARGING_KINDS,
     Preflight,
@@ -83,8 +85,55 @@ def _refuse_router_jobs(backend: Backend | None) -> None:
     if backend is not None and backend.kind == "router":
         raise ValueError(
             f"backend {backend.name!r} is Comfy Router, which runs single models, not "
-            "workflows; use session.models.run(), or a local, cloud or deployment backend"
+            "workflows; run a model with session.bind_model(), or use a local, cloud or "
+            "deployment backend"
         )
+
+
+def _refuse_non_router_models(backend: Backend | None) -> None:
+    if backend is not None and backend.kind != "router":
+        raise ValueError(
+            f"backend {backend.name!r} runs workflows; Router models run on a Router "
+            "session: Session(Backend.router())"
+        )
+
+
+_MODEL_SOURCES = ("auto", "partner_node", "schema")
+
+
+def _check_source(source: str) -> None:
+    if source not in _MODEL_SOURCES:
+        raise ValueError(f"source must be one of {', '.join(_MODEL_SOURCES)}, not {source!r}")
+
+
+def _from_partner(model: str, source: str, catalog: NodeCatalog | None) -> BoundModel | None:
+    """The model bound through its Partner Node, or ``None`` to fall back to the schema."""
+    binding = BINDINGS.get(model)
+    if binding is None or source == "schema":
+        if source == "partner_node":
+            raise LookupError(f"the SDK knows no Partner Node for {model}")
+        return None
+    node_def = catalog.nodes.get(binding.node) if catalog is not None else None
+    if node_def is None:
+        if source == "partner_node":
+            raise LookupError(
+                f"Partner Node {binding.node} for {model} isn't in this backend's node catalog"
+            )
+        return None
+    return BoundModel(model, interface_from_partner_node(node_def, binding), binding=binding)
+
+
+def _note_fallback(bound: BoundModel, model: str, catalog: NodeCatalog | None) -> BoundModel:
+    binding = BINDINGS.get(model)
+    if binding is not None:
+        reason = "no node catalog" if catalog is None else f"{binding.node} not in the catalog"
+        bound.interface.hints["router"]["partner_fallback"] = reason
+    return bound
+
+
+def _refuse_model_spend(allow_spend: bool, label: str) -> None:
+    if not allow_spend:
+        raise SpendNotAllowed(reason=f"Router model runs on {label} spend Comfy Credits")
 
 
 class _Named(Generic[_O]):
@@ -324,6 +373,7 @@ class Session:
         #: :class:`SpendNotAllowed` for a workflow with Partner Nodes.
         self.allow_spend = allow_spend
         self._catalog: NodeCatalog | None = None
+        self._partner_nodes: NodeCatalog | None = None
         #: The profile this session serves; ``None`` when built from a client.
         self.backend: Backend | None
         if isinstance(target, Backend):
@@ -423,15 +473,68 @@ class Session:
             project_id=self._project(project_id),
         )  # fmt: skip
 
+    def bind_model(self, model: str, *, source: str = "auto") -> BoundModel:
+        """Router model ``model``, ready to set by name and run.
+
+        With ``source="auto"``, the interface comes from the model's Partner
+        Node in Cloud's node catalog when the SDK knows one
+        (``origin="partner_node"``), else from the model's published schema
+        (``origin="model_schema"``). ``"partner_node"`` or ``"schema"`` forces
+        one. Read-only requests: the node catalog (once per session) or the
+        schema. Needs a Router session.
+        """
+        _refuse_non_router_models(self.backend)
+        _check_source(source)
+        catalog = self._partner_catalog() if model in BINDINGS and source != "schema" else None
+        bound = _from_partner(model, source, catalog)
+        if bound is not None:
+            return bound
+        return _note_fallback(
+            BoundModel.from_schema(self.client.models.schema(model)), model, catalog
+        )
+
+    def _partner_catalog(self) -> NodeCatalog | None:
+        # The client's jobs target is Cloud for a Router backend: its catalog
+        # holds the Partner Nodes, readable with the same key.
+        if self._partner_nodes is None:
+            low = self.client._low
+            self._partner_nodes = fetch_catalog(
+                _Conn("cloud", low.base_url, "cloud", self._conn.key)
+            )
+        return self._partner_nodes
+
+    @overload
     def run(
         self,
         workflow: BoundWorkflow,
         *,
+        api_key: str | None = ...,
+        timeout: float | None = ...,
+        project_id: str | None = ...,
+    ) -> IntegrationJob: ...
+
+    @overload
+    def run(
+        self, workflow: BoundModel, *, api_key: None = ..., timeout: float | None = ...
+    ) -> ModelRun: ...
+
+    def run(
+        self,
+        workflow: BoundWorkflow | BoundModel,
+        *,
         api_key: str | None = None,
         timeout: float | None = None,
         project_id: str | None = None,
-    ) -> IntegrationJob:
-        """Submit, then wait for the job to succeed. Raises ``JobFailed`` otherwise."""
+    ) -> IntegrationJob | ModelRun:
+        """Run a workflow (submit, then wait) or a Router model, and return the result.
+
+        A workflow raises ``JobFailed`` unless it succeeds. A :class:`BoundModel`
+        runs on a Router session and returns a :class:`ModelRun`.
+        """
+        if isinstance(workflow, BoundModel):
+            if project_id is not None:
+                raise TypeError("project_id applies to workflows; Router runs have no project")
+            return self._run_model(workflow, api_key, timeout)
         _refuse_router_jobs(self.backend)
         self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
@@ -440,6 +543,18 @@ class Session:
             job, workflow.interface, run, backend=self._backend_id,
             project_id=self._project(project_id),
         )  # fmt: skip
+
+    def _run_model(self, model: BoundModel, api_key: str | None, timeout: float | None) -> ModelRun:
+        if api_key is not None:
+            raise TypeError("api_key applies to workflows; a Router session already has its key")
+        _refuse_non_router_models(self.backend)
+        _refuse_model_spend(self.allow_spend, self._conn.label)
+        body, used = model.body()
+        if timeout is None:
+            response = self.client.models.run(model.model, body)
+        else:
+            response = self.client.models.run(model.model, body, timeout=timeout)
+        return ModelRun(model, body, used, response, backend=self._backend_id)
 
     def __repr__(self) -> str:
         return f"Session(backend={self.backend!r}, client={self.client!r})"
@@ -460,6 +575,7 @@ class AsyncSession:
         #: :class:`SpendNotAllowed` for a workflow with Partner Nodes.
         self.allow_spend = allow_spend
         self._catalog: NodeCatalog | None = None
+        self._partner_nodes: NodeCatalog | None = None
         #: The profile this session serves; ``None`` when built from a client.
         self.backend: Backend | None
         if isinstance(target, Backend):
@@ -554,15 +670,56 @@ class AsyncSession:
             project_id=self._project(project_id),
         )  # fmt: skip
 
+    async def bind_model(self, model: str, *, source: str = "auto") -> BoundModel:
+        """Router model ``model``, ready to set by name and run (see :meth:`Session.bind_model`)."""
+        _refuse_non_router_models(self.backend)
+        _check_source(source)
+        catalog = (
+            await self._partner_catalog() if model in BINDINGS and source != "schema" else None
+        )
+        bound = _from_partner(model, source, catalog)
+        if bound is not None:
+            return bound
+        schema = await self.client.models.schema(model)
+        return _note_fallback(BoundModel.from_schema(schema), model, catalog)
+
+    async def _partner_catalog(self) -> NodeCatalog | None:
+        if self._partner_nodes is None:
+            low = self.client._low
+            async with httpx.AsyncClient() as http:
+                self._partner_nodes = await afetch_catalog(
+                    _Conn("cloud", low.base_url, "cloud", self._conn.key), http
+                )
+        return self._partner_nodes
+
+    @overload
     async def run(
         self,
         workflow: BoundWorkflow,
         *,
+        api_key: str | None = ...,
+        timeout: float | None = ...,
+        project_id: str | None = ...,
+    ) -> AsyncIntegrationJob: ...
+
+    @overload
+    async def run(
+        self, workflow: BoundModel, *, api_key: None = ..., timeout: float | None = ...
+    ) -> ModelRun: ...
+
+    async def run(
+        self,
+        workflow: BoundWorkflow | BoundModel,
+        *,
         api_key: str | None = None,
         timeout: float | None = None,
         project_id: str | None = None,
-    ) -> AsyncIntegrationJob:
-        """Submit, then wait for the job to succeed. Raises ``JobFailed`` otherwise."""
+    ) -> AsyncIntegrationJob | ModelRun:
+        """Run a workflow (submit, then wait) or a Router model, and return the result."""
+        if isinstance(workflow, BoundModel):
+            if project_id is not None:
+                raise TypeError("project_id applies to workflows; Router runs have no project")
+            return await self._run_model(workflow, api_key, timeout)
         _refuse_router_jobs(self.backend)
         await self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
@@ -573,6 +730,20 @@ class AsyncSession:
             job, workflow.interface, run, backend=self._backend_id,
             project_id=self._project(project_id),
         )  # fmt: skip
+
+    async def _run_model(
+        self, model: BoundModel, api_key: str | None, timeout: float | None
+    ) -> ModelRun:
+        if api_key is not None:
+            raise TypeError("api_key applies to workflows; a Router session already has its key")
+        _refuse_non_router_models(self.backend)
+        _refuse_model_spend(self.allow_spend, self._conn.label)
+        body, used = model.body()
+        if timeout is None:
+            response = await self.client.models.run(model.model, body)
+        else:
+            response = await self.client.models.run(model.model, body, timeout=timeout)
+        return ModelRun(model, body, used, response, backend=self._backend_id)
 
     def __repr__(self) -> str:
         return f"AsyncSession(backend={self.backend!r}, client={self.client!r})"

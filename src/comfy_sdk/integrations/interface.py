@@ -34,7 +34,7 @@ INPUT_TYPES = ("String", "Text", "Int", "Float", "Bool", "Seed", "File", "Enum",
 #: The output kinds a manifest may name.
 OUTPUT_KINDS = ("Image", "Audio", "Video", "Mesh", "Text", "File")
 #: Where an interface came from, as reported by :attr:`WorkflowInterface.origin`.
-ORIGINS = ("comfy_interface", "linear_data", "detected")
+ORIGINS = ("comfy_interface", "linear_data", "detected", "model_schema", "partner_node")
 
 MANIFEST_KEY = "comfy_interface"
 LINEAR_DATA_KEY = "linearData"
@@ -137,6 +137,23 @@ class WorkflowInterface:
     def outputs_of_kind(self, kind: str) -> tuple[InterfaceOutput, ...]:
         """Every output whose ``kind`` is ``kind`` (``"Image"``, ``"Audio"``, ...)."""
         return tuple(o for o in self.outputs if o.kind == kind)
+
+    @classmethod
+    def from_model_schema(cls, document: Any) -> WorkflowInterface:
+        """The interface of a Comfy Router model, from its published schema.
+
+        ``document`` is ``client.models.schema(model)`` or its ``.document``.
+        A flat input schema maps property by property (``prompt`` is Text,
+        ``width`` is Int with its limits, an ``enum`` is Enum, ``seed`` is
+        Seed, a base64 image is File); a Gemini-style ``contents`` input is
+        exposed as ``prompt``, ``aspect_ratio`` and ``image``. Outputs come
+        from the model's declared output modalities. ``origin`` is
+        ``"model_schema"``, and ``hints["router"]`` names the model, its
+        families and any input it could not map.
+        """
+        from .model import interface_from_model_schema
+
+        return interface_from_model_schema(document)
 
     # -- values -----------------------------------------------------------
 
