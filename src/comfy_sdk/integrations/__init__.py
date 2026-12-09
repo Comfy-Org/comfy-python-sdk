@@ -14,6 +14,8 @@ The layer wraps the core client rather than extending it. Today it provides:
   inputs are set by name and each run gets fresh random seeds.
 * :class:`Backend` / :class:`Backends`: Local, Cloud, a deployment or Router
   as named profiles, loadable from host preferences.
+* :func:`discover_local` / :func:`start_proxy`: find a local ComfyUI and put
+  comfy-api-proxy in front of it (the proxy needs the ``local`` extra).
 * :class:`Session` / :class:`AsyncSession`: run a bound workflow on a backend
   and read its results by name from an :class:`IntegrationJob`.
 """
@@ -21,7 +23,13 @@ The layer wraps the core client rather than extending it. Today it provides:
 from __future__ import annotations
 
 from .backends import BACKEND_KINDS, DEFAULT_PROXY_URL, Backend, Backends
-from .errors import InvalidInputValue, InvalidInterface, UnknownInput
+from .errors import (
+    InvalidInputValue,
+    InvalidInterface,
+    ProxyError,
+    ProxyNotInstalled,
+    UnknownInput,
+)
 from .interface import (
     INPUT_TYPES,
     OUTPUT_KINDS,
@@ -30,6 +38,7 @@ from .interface import (
     Preset,
     WorkflowInterface,
 )
+from .local import LocalInstall, ProxyProcess, discover_local, start_proxy
 from .session import AsyncIntegrationJob, AsyncSession, IntegrationJob, Session
 from .workflow import SEED_LIMIT, BoundWorkflow, Materialized
 
@@ -49,9 +58,15 @@ __all__ = [
     "InterfaceOutput",
     "InvalidInputValue",
     "InvalidInterface",
+    "LocalInstall",
     "Materialized",
     "Preset",
+    "ProxyError",
+    "ProxyNotInstalled",
+    "ProxyProcess",
     "Session",
     "UnknownInput",
     "WorkflowInterface",
+    "discover_local",
+    "start_proxy",
 ]

@@ -48,4 +48,28 @@ class InvalidInputValue(ComfyError):
         self.reason = reason
 
 
-__all__ = ["InvalidInterface", "InvalidInputValue", "UnknownInput"]
+class ProxyError(ComfyError):
+    """comfy-api-proxy could not be started, reached or reused."""
+
+    def __init__(self, message: str, *, code: str = "proxy_error") -> None:
+        super().__init__(message, code=code)
+
+
+class ProxyNotInstalled(ProxyError):
+    """The ``local`` extra (comfy-api-proxy) is not installed in this Python."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "comfy-api-proxy is not installed; install it with "
+            "pip install 'comfy-sdk[local]' (or bundle its wheel with your app)",
+            code="proxy_not_installed",
+        )
+
+
+__all__ = [
+    "InvalidInputValue",
+    "InvalidInterface",
+    "ProxyError",
+    "ProxyNotInstalled",
+    "UnknownInput",
+]
