@@ -75,6 +75,7 @@ REFUSALS: list[tuple[int, str]] = [
     (410, "result_expired"),
     (401, "byok_credential_rejected"),
     (502, "no_output"),
+    (403, "persist_outputs_forbidden"),
     (418, "something_invented_later"),
 ]
 
