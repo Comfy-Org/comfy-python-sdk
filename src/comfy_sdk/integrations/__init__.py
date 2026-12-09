@@ -12,12 +12,15 @@ The layer wraps the core client rather than extending it. Today it provides:
   Mode's ``linearData``, or detected from the graph.
 * :class:`BoundWorkflow`: a workflow file loaded with its interface, so
   inputs are set by name and each run gets fresh random seeds.
-* :class:`Session` / :class:`AsyncSession`: run a bound workflow through a
-  core client and read its results by name from an :class:`IntegrationJob`.
+* :class:`Backend` / :class:`Backends`: Local, Cloud, a deployment or Router
+  as named profiles, loadable from host preferences.
+* :class:`Session` / :class:`AsyncSession`: run a bound workflow on a backend
+  and read its results by name from an :class:`IntegrationJob`.
 """
 
 from __future__ import annotations
 
+from .backends import BACKEND_KINDS, DEFAULT_PROXY_URL, Backend, Backends
 from .errors import InvalidInputValue, InvalidInterface, UnknownInput
 from .interface import (
     INPUT_TYPES,
@@ -31,6 +34,10 @@ from .session import AsyncIntegrationJob, AsyncSession, IntegrationJob, Session
 from .workflow import SEED_LIMIT, BoundWorkflow, Materialized
 
 __all__ = [
+    "BACKEND_KINDS",
+    "DEFAULT_PROXY_URL",
+    "Backend",
+    "Backends",
     "SEED_LIMIT",
     "AsyncIntegrationJob",
     "AsyncSession",

@@ -18,14 +18,38 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator, Mapping
 from typing import Any, Generic, TypeVar
 
-from ..client import AsyncComfy, Comfy
+from ..client import COMFY_CLOUD_BASE_URL, AsyncComfy, Comfy
 from ..events import Event
 from ..jobs import AsyncJob, Job
+from ..models import AsyncModels, Models
 from ..outputs import AsyncOutput, Output
+from .backends import Backend
 from .interface import WorkflowInterface
 from .workflow import BoundWorkflow, Materialized
 
 _O = TypeVar("_O", Output, AsyncOutput)
+
+
+def _target(backend: Backend) -> dict[str, Any]:
+    """Construction arguments for a client that serves ``backend``."""
+    key = backend.resolve_key()
+    if backend.kind == "router":
+        # Router is reached through client.models; the jobs surface of this
+        # client is never used, so it points at Cloud rather than at Router.
+        return {
+            "base_url": COMFY_CLOUD_BASE_URL,
+            "api_key": key,
+            "router_base_url": backend.base_url,
+        }
+    return {"base_url": backend.base_url, "api_key": key}
+
+
+def _refuse_router_jobs(backend: Backend | None) -> None:
+    if backend is not None and backend.kind == "router":
+        raise ValueError(
+            f"backend {backend.name!r} is Comfy Router, which runs single models, not "
+            "workflows; use session.models.run(), or a local, cloud or deployment backend"
+        )
 
 
 class _Named(Generic[_O]):
@@ -170,10 +194,49 @@ class AsyncIntegrationJob(_Named[AsyncOutput]):
 
 
 class Session:
-    """Runs bound workflows through one :class:`~comfy_sdk.Comfy` client."""
+    """Runs bound workflows on one backend.
 
-    def __init__(self, client: Comfy) -> None:
-        self.client = client
+    Pass a :class:`Backend` and the session builds its own client for it
+    (and closes it on :meth:`close` or when a ``with`` block ends), or pass an
+    existing :class:`~comfy_sdk.Comfy` to reuse it. Two sessions on two
+    backends live side by side in one process, each with its own key.
+    """
+
+    def __init__(
+        self,
+        target: Backend | Comfy,
+        *,
+        timeout: float | None = 30.0,
+        client_info: str | None = None,
+    ) -> None:
+        #: The profile this session serves; ``None`` when built from a client.
+        self.backend: Backend | None
+        if isinstance(target, Backend):
+            self.backend = target
+            self.client = Comfy._for_target(
+                **_target(target), timeout=timeout, client_info=client_info
+            )
+            self._owns_client = True
+        else:
+            self.backend = None
+            self.client = target
+            self._owns_client = False
+
+    @property
+    def models(self) -> Models:
+        """``client.models``: single Router model calls on this session's key."""
+        return self.client.models
+
+    def close(self) -> None:
+        """Close the client, if this session built it."""
+        if self._owns_client:
+            self.client.close()
+
+    def __enter__(self) -> Session:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
     def submit(
         self,
@@ -187,6 +250,7 @@ class Session:
 
         The arguments mean what they mean on :meth:`Comfy.submit`.
         """
+        _refuse_router_jobs(self.backend)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = self.client.submit(
             run.workflow, api_key=api_key, idempotency_key=idempotency_key, metadata=metadata
@@ -201,19 +265,53 @@ class Session:
         timeout: float | None = None,
     ) -> IntegrationJob:
         """Submit, then wait for the job to succeed. Raises ``JobFailed`` otherwise."""
+        _refuse_router_jobs(self.backend)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = self.client.run(run.workflow, api_key=api_key, timeout=timeout)
         return IntegrationJob(job, workflow.interface, run)
 
     def __repr__(self) -> str:
-        return f"Session({self.client!r})"
+        return f"Session(backend={self.backend!r}, client={self.client!r})"
 
 
 class AsyncSession:
     """Asynchronous :class:`Session` over :class:`~comfy_sdk.AsyncComfy`."""
 
-    def __init__(self, client: AsyncComfy) -> None:
-        self.client = client
+    def __init__(
+        self,
+        target: Backend | AsyncComfy,
+        *,
+        timeout: float | None = 30.0,
+        client_info: str | None = None,
+    ) -> None:
+        #: The profile this session serves; ``None`` when built from a client.
+        self.backend: Backend | None
+        if isinstance(target, Backend):
+            self.backend = target
+            self.client = AsyncComfy._for_target(
+                **_target(target), timeout=timeout, client_info=client_info
+            )
+            self._owns_client = True
+        else:
+            self.backend = None
+            self.client = target
+            self._owns_client = False
+
+    @property
+    def models(self) -> AsyncModels:
+        """``client.models``: single Router model calls on this session's key."""
+        return self.client.models
+
+    async def aclose(self) -> None:
+        """Close the client, if this session built it."""
+        if self._owns_client:
+            await self.client.aclose()
+
+    async def __aenter__(self) -> AsyncSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.aclose()
 
     async def submit(
         self,
@@ -224,6 +322,7 @@ class AsyncSession:
         metadata: Mapping[str, str] | None = None,
     ) -> AsyncIntegrationJob:
         """Materialize ``workflow`` and submit it; returns at once."""
+        _refuse_router_jobs(self.backend)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = await self.client.submit(
             run.workflow, api_key=api_key, idempotency_key=idempotency_key, metadata=metadata
@@ -238,12 +337,13 @@ class AsyncSession:
         timeout: float | None = None,
     ) -> AsyncIntegrationJob:
         """Submit, then wait for the job to succeed. Raises ``JobFailed`` otherwise."""
+        _refuse_router_jobs(self.backend)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = await self.client.run(run.workflow, api_key=api_key, timeout=timeout)
         return AsyncIntegrationJob(job, workflow.interface, run)
 
     def __repr__(self) -> str:
-        return f"AsyncSession({self.client!r})"
+        return f"AsyncSession(backend={self.backend!r}, client={self.client!r})"
 
 
 __all__ = ["AsyncIntegrationJob", "AsyncSession", "IntegrationJob", "Session"]
