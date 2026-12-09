@@ -50,6 +50,7 @@ from comfy_low.transport import (
     AsyncComfyLow,
     ComfyLow,
     metadata_filter_pairs,
+    optional_project_id,
     origin,
 )
 
@@ -58,6 +59,7 @@ from .assets import AssetFactory, AsyncAssetFactory
 from .exceptions import ComfyError, MissingApiKey, WorkflowFormatUi, to_sdk_error, translating
 from .jobs import AsyncJob, AsyncJobFactory, Job, JobFactory, JobSummary
 from .models import AsyncModels, Models
+from .projects import AsyncProjects, Projects
 from .realtime import AsyncRealtime, Realtime
 from .retry import DEFAULT_RETRY, RetryPolicy
 from .workflows import Workflow, WorkflowFactory
@@ -287,6 +289,13 @@ class Comfy:
     It does not govern this client's own ``submit``/``run`` (the workflow
     surface), whose 429 handling follows the server's own ``Retry-After``
     instead.
+
+    ``project_id`` is the default project (preview; available to workspaces
+    with Projects enabled) for job submissions and asset uploads. It is sent as
+    ``X-Comfy-Project-ID`` on those calls only — never on downloads or other
+    reads, and never to Comfy Router. ``submit``/``run`` and the asset
+    constructors take a per-call ``project_id`` that wins over it. ``None`` or
+    ``""`` means unset.
     """
 
     def __init__(
@@ -296,6 +305,7 @@ class Comfy:
         timeout: float | None = 30.0,
         client_info: str | None = None,
         retry: RetryPolicy = DEFAULT_RETRY,
+        project_id: str | None = None,
     ) -> None:
         base_url = _resolve_base_url()
         key = _resolve_api_key(api_key, base_url)
@@ -305,8 +315,11 @@ class Comfy:
             timeout=timeout,
             client_info=client_info,
             router_base_url=_resolve_router_base_url(),
+            project_id=project_id,
         )
         self.assets = AssetFactory(self._low)
+        #: ``client.projects`` — Projects (preview; workspaces with Projects enabled).
+        self.projects = Projects(self._low)
         self.workflows = WorkflowFactory()
         self.jobs = JobFactory(self._low)
         #: ``client.models`` — the model namespace, sharing this client's
@@ -346,13 +359,13 @@ class Comfy:
             f"authenticated={self._low.authenticated})"
         )
 
-    def _materialize(self, workflow: Workflow) -> dict[str, Any]:
+    def _materialize(self, workflow: Workflow, project_id: str | None) -> dict[str, Any]:
         """Commit every embedded asset handle and substitute ``core/ASSET`` refs."""
         handles = _core.find_asset_handles(workflow.json)
         refs: dict[int, dict[str, Any]] = {}
         for h in handles:
-            h.commit()
-            refs[id(h)] = h.as_reference()
+            asset_id = h._commit(project_id, placing=True)
+            refs[id(h)] = _core.asset_reference(asset_id, hash=h._hash, file_path=h._file_path)
         return _core.substitute_asset_handles(workflow.json, refs)
 
     def submit(
@@ -362,6 +375,7 @@ class Comfy:
         api_key: str | None = None,
         idempotency_key: str | None = None,
         metadata: Mapping[str, str] | None = None,
+        project_id: str | None = None,
     ) -> Job:
         """Submit a workflow. Retries any 429 that carries ``Retry-After``.
 
@@ -408,6 +422,11 @@ class Comfy:
         key when one key or value breaks a rule, and gives the count when there
         are more than 16 pairs. Labels work on a deployment's address; Comfy
         Cloud refuses them for now with ``code == "metadata_not_supported"``.
+
+        ``project_id`` (preview) creates the job in that project instead of
+        the client's default; asset handles in the workflow that name no
+        project of their own are uploaded there too. An id that is not 1-128
+        visible ASCII characters raises ``ValueError`` before any request.
         """
         _guard_ui_format(workflow)
         # Validated before any bytes move, like `models.run`: `""` used to
@@ -417,7 +436,9 @@ class Comfy:
             if idempotency_key is not None
             else _core.new_idempotency_key()
         )
-        graph = self._materialize(workflow)
+        project_id = optional_project_id(project_id)
+        # A handle made by another client must still upload into this job's project.
+        graph = self._materialize(workflow, project_id or self._low.project_id)
         extra_data = _core.extra_data_for(api_key)
         deadline = _now() + _QUEUE_RETRY_BUDGET
         # The key is a local of this frame, so anything that propagates past
@@ -429,7 +450,11 @@ class Comfy:
             while True:
                 try:
                     model = self._low.post_jobs(
-                        graph, idempotency_key=key, extra_data=extra_data, metadata=metadata
+                        graph,
+                        idempotency_key=key,
+                        extra_data=extra_data,
+                        metadata=metadata,
+                        project_id=project_id,
                     )
                     return Job(self._low, model)
                 except ApiError as exc:
@@ -446,9 +471,10 @@ class Comfy:
         *,
         api_key: str | None = None,
         timeout: float | None = None,
+        project_id: str | None = None,
     ) -> Job:
         """Submit, then poll to terminal (authoritative). Raises on failure."""
-        job = self.submit(workflow, api_key=api_key)
+        job = self.submit(workflow, api_key=api_key, project_id=project_id)
         return job.result() if timeout is None else _run_with_timeout(job, timeout)
 
     def list_jobs(
@@ -547,6 +573,7 @@ class AsyncComfy:
         timeout: float | None = 30.0,
         client_info: str | None = None,
         retry: RetryPolicy = DEFAULT_RETRY,
+        project_id: str | None = None,
     ) -> None:
         base_url = _resolve_base_url()
         key = _resolve_api_key(api_key, base_url)
@@ -556,8 +583,10 @@ class AsyncComfy:
             timeout=timeout,
             client_info=client_info,
             router_base_url=_resolve_router_base_url(),
+            project_id=project_id,
         )
         self.assets = AsyncAssetFactory(self._low)
+        self.projects = AsyncProjects(self._low)
         self.workflows = WorkflowFactory()
         self.jobs = AsyncJobFactory(self._low)
         #: Async counterpart of :attr:`Comfy.models`, on this client's transport.
@@ -582,12 +611,12 @@ class AsyncComfy:
             f"authenticated={self._low.authenticated})"
         )
 
-    async def _materialize(self, workflow: Workflow) -> dict[str, Any]:
+    async def _materialize(self, workflow: Workflow, project_id: str | None) -> dict[str, Any]:
         handles = _core.find_asset_handles(workflow.json)
         refs: dict[int, dict[str, Any]] = {}
         for h in handles:
-            await h.commit()
-            refs[id(h)] = await h.as_reference()
+            asset_id = await h._commit(project_id, placing=True)
+            refs[id(h)] = _core.asset_reference(asset_id, hash=h._hash, file_path=h._file_path)
         return _core.substitute_asset_handles(workflow.json, refs)
 
     async def submit(
@@ -597,6 +626,7 @@ class AsyncComfy:
         api_key: str | None = None,
         idempotency_key: str | None = None,
         metadata: Mapping[str, str] | None = None,
+        project_id: str | None = None,
     ) -> AsyncJob:
         """Mirrors :meth:`Comfy.submit` — see there for ``api_key`` and ``metadata``."""
         import asyncio
@@ -607,7 +637,8 @@ class AsyncComfy:
             if idempotency_key is not None
             else _core.new_idempotency_key()
         )
-        graph = await self._materialize(workflow)
+        project_id = optional_project_id(project_id)
+        graph = await self._materialize(workflow, project_id or self._low.project_id)
         extra_data = _core.extra_data_for(api_key)
         deadline = _now() + _QUEUE_RETRY_BUDGET
         # See :meth:`Comfy.submit` — same stamp, and here it also rides out on
@@ -616,7 +647,11 @@ class AsyncComfy:
             while True:
                 try:
                     model = await self._low.post_jobs(
-                        graph, idempotency_key=key, extra_data=extra_data, metadata=metadata
+                        graph,
+                        idempotency_key=key,
+                        extra_data=extra_data,
+                        metadata=metadata,
+                        project_id=project_id,
                     )
                     return AsyncJob(self._low, model)
                 except ApiError as exc:
@@ -633,12 +668,13 @@ class AsyncComfy:
         *,
         api_key: str | None = None,
         timeout: float | None = None,
+        project_id: str | None = None,
     ) -> AsyncJob:
         """Async :meth:`Comfy.run` — submit, then poll to terminal. Raises on failure."""
         from ._core import SUCCESS
         from .exceptions import JobFailed
 
-        job = await self.submit(workflow, api_key=api_key)
+        job = await self.submit(workflow, api_key=api_key, project_id=project_id)
         if timeout is None:
             return await job.result()
         await job.wait(timeout=timeout)

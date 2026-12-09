@@ -3,7 +3,8 @@
 ``client.assets.from_*`` returns a **lazy** :class:`Asset` handle: no network at
 construction. On first use (``commit``/``as_reference``/submit) the handle hashes
 its bytes locally with blake3, probes the server's dedup fast-path
-(``HEAD by-hash`` then ``from-hash`` mint over existing bytes), and only streams a
+(``HEAD by-hash`` then ``from-hash`` mint over existing bytes; ``from-hash``
+alone when a project is in effect), and only streams a
 full ``multipart`` upload when the server does not already have the bytes. Because
 the handle carries an idempotency key, re-running a script re-uploads nothing
 whose bytes already made it to the server.
@@ -11,7 +12,9 @@ whose bytes already made it to the server.
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,8 +25,9 @@ from typing import BinaryIO
 
 import httpx
 
+from comfy_low.errors import ApiError
 from comfy_low.models import Asset as LowAsset
-from comfy_low.transport import AsyncComfyLow, ComfyLow
+from comfy_low.transport import AsyncComfyLow, ComfyLow, optional_project_id
 
 from . import _core, _hashing
 from .exceptions import translating
@@ -33,6 +37,7 @@ Opener = Callable[[], "tuple[BinaryIO, int | None]"]
 Hasher = Callable[[], str]
 
 _DEFAULT_CT = "application/octet-stream"
+_UNBOUND = object()
 
 
 @dataclass
@@ -56,7 +61,8 @@ def _guess_content_type(name: str | None) -> str:
 class _AssetBase:
     _is_comfy_asset = True
 
-    def __init__(self, source: _Source) -> None:
+    def __init__(self, source: _Source, project_id: str | None = None) -> None:
+        self._project_id = optional_project_id(project_id)
         self._content_type = source.content_type
         self._file_path = source.file_path
         self._hasher = source.hasher
@@ -68,6 +74,21 @@ class _AssetBase:
         self._job_id: str | None = None
         self._expires_at: datetime | None = None
         self._idempotency_key = _core.new_idempotency_key()
+        # Set on the first upload attempt or a successful commit; `None` is the
+        # workspace default. Rehydrated handles stay unbound.
+        self._bound_project: object = _UNBOUND
+
+    def _check_project(self, project_id: str | None) -> None:
+        """Refuse a project other than the one this handle is pinned to.
+
+        The asset and the upload's idempotency key belong to one project, so
+        neither may be reused in another.
+        """
+        if self._bound_project is not _UNBOUND and self._bound_project != project_id:
+            raise ValueError(
+                "asset_project_mismatch: this asset handle belongs to another project; "
+                "create a new handle to use these bytes in this project"
+            )
 
     @property
     def id(self) -> str | None:
@@ -117,34 +138,79 @@ class _AssetBase:
 class Asset(_AssetBase):
     """A lazy asset handle bound to the synchronous client."""
 
-    def __init__(self, low: ComfyLow, source: _Source) -> None:
-        super().__init__(source)
+    def __init__(self, low: ComfyLow, source: _Source, project_id: str | None = None) -> None:
+        super().__init__(source, project_id)
         self._low = low
+        # One commit per handle: concurrent submits must not both upload.
+        self._lock = threading.Lock()
 
     def commit(self) -> str:
         """Force the hash/dedup/upload now; return the asset UUID."""
-        if self._id is not None:
+        return self._commit(None)
+
+    def _commit(self, fallback_project_id: str | None, *, placing: bool = False) -> str:
+        """Commit and return the asset id.
+
+        ``placing`` means a job is being created in ``fallback_project_id``
+        (already resolved; ``None`` is the workspace default), so a committed
+        handle pinned elsewhere is refused. A plain read just returns the id.
+        """
+        with self._lock:
+            # The handle's own project wins; a submit's project is the fallback.
+            project_id = self._project_id or (
+                fallback_project_id if placing else self._low.project_id
+            )
+            if self._id is not None and not placing:
+                return self._id
+            self._check_project(project_id)
+            if self._id is not None:
+                return self._id
+            digest = self.hash
+            with translating():
+                asset = self._existing(digest, project_id)
+                if asset is None:
+                    self._bound_project = project_id  # before the key is first sent
+                    fh, size = self._opener()
+                    try:
+                        asset = self._low.post_assets(
+                            fh,
+                            self._content_type,
+                            self._file_path,
+                            expected_hash=digest,
+                            idempotency_key=self._idempotency_key,
+                            file_size=size,
+                            project_id=project_id,
+                            use_default_project=False,
+                        )
+                    finally:
+                        fh.close()
+            self._bound_project = project_id
+            self._apply(asset)
+            assert self._id is not None
             return self._id
-        digest = self.hash
-        with translating():
-            if self._low.head_asset_by_hash(digest):
-                asset = self._low.asset_from_hash(digest, file_path=self._file_path)
-            else:
-                fh, size = self._opener()
-                try:
-                    asset = self._low.post_assets(
-                        fh,
-                        self._content_type,
-                        self._file_path,
-                        expected_hash=digest,
-                        idempotency_key=self._idempotency_key,
-                        file_size=size,
-                    )
-                finally:
-                    fh.close()
-        self._apply(asset)
-        assert self._id is not None
-        return self._id
+
+    def _existing(self, digest: str, project_id: str | None) -> LowAsset | None:
+        """The asset minted over bytes the server already has, or ``None``.
+
+        ``project_id`` is resolved (``None`` is the workspace default), so the
+        transport must not substitute its own default.
+        """
+        if project_id is None:
+            if not self._low.head_asset_by_hash(digest, use_default_project=False):
+                return None
+            return self._low.asset_from_hash(
+                digest, file_path=self._file_path, use_default_project=False
+            )
+        # HEAD answers a project refusal with no body (a 404 reads as "absent",
+        # a 403 loses its code); from-hash refusals carry their code.
+        try:
+            return self._low.asset_from_hash(
+                digest, file_path=self._file_path, project_id=project_id, use_default_project=False
+            )
+        except ApiError as exc:
+            if exc.code == "blob_not_found":
+                return None
+            raise
 
     def delete(self) -> None:
         """Delete this asset from storage."""
@@ -191,33 +257,68 @@ class Asset(_AssetBase):
 class AsyncAsset(_AssetBase):
     """A lazy asset handle bound to the asynchronous client."""
 
-    def __init__(self, low: AsyncComfyLow, source: _Source) -> None:
-        super().__init__(source)
+    def __init__(self, low: AsyncComfyLow, source: _Source, project_id: str | None = None) -> None:
+        super().__init__(source, project_id)
         self._low = low
+        # Made on first commit, so the handle is not tied to the loop it was built in.
+        self._lock: asyncio.Lock | None = None
 
     async def commit(self) -> str:
-        if self._id is not None:
+        return await self._commit(None)
+
+    async def _commit(self, fallback_project_id: str | None, *, placing: bool = False) -> str:
+        """See :meth:`Asset._commit`."""
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            project_id = self._project_id or (
+                fallback_project_id if placing else self._low.project_id
+            )
+            if self._id is not None and not placing:
+                return self._id
+            self._check_project(project_id)
+            if self._id is not None:
+                return self._id
+            digest = self.hash
+            with translating():
+                asset = await self._existing(digest, project_id)
+                if asset is None:
+                    self._bound_project = project_id  # before the key is first sent
+                    fh, size = self._opener()
+                    try:
+                        asset = await self._low.post_assets(
+                            fh,
+                            self._content_type,
+                            self._file_path,
+                            expected_hash=digest,
+                            idempotency_key=self._idempotency_key,
+                            file_size=size,
+                            project_id=project_id,
+                            use_default_project=False,
+                        )
+                    finally:
+                        fh.close()
+            self._bound_project = project_id
+            self._apply(asset)
+            assert self._id is not None
             return self._id
-        digest = self.hash
-        with translating():
-            if await self._low.head_asset_by_hash(digest):
-                asset = await self._low.asset_from_hash(digest, file_path=self._file_path)
-            else:
-                fh, size = self._opener()
-                try:
-                    asset = await self._low.post_assets(
-                        fh,
-                        self._content_type,
-                        self._file_path,
-                        expected_hash=digest,
-                        idempotency_key=self._idempotency_key,
-                        file_size=size,
-                    )
-                finally:
-                    fh.close()
-        self._apply(asset)
-        assert self._id is not None
-        return self._id
+
+    async def _existing(self, digest: str, project_id: str | None) -> LowAsset | None:
+        """See :meth:`Asset._existing`."""
+        if project_id is None:
+            if not await self._low.head_asset_by_hash(digest, use_default_project=False):
+                return None
+            return await self._low.asset_from_hash(
+                digest, file_path=self._file_path, use_default_project=False
+            )
+        try:
+            return await self._low.asset_from_hash(
+                digest, file_path=self._file_path, project_id=project_id, use_default_project=False
+            )
+        except ApiError as exc:
+            if exc.code == "blob_not_found":
+                return None
+            raise
 
     async def delete(self) -> None:
         """Delete this asset from storage."""
@@ -272,8 +373,8 @@ class AssetFactory:
     def __init__(self, low: ComfyLow) -> None:
         self._low = low
 
-    def from_file(self, path: str | PathLike[str]) -> Asset:
-        return Asset(self._low, _file_source(path))
+    def from_file(self, path: str | PathLike[str], *, project_id: str | None = None) -> Asset:
+        return Asset(self._low, _file_source(path), project_id)
 
     def from_bytes(
         self,
@@ -281,8 +382,9 @@ class AssetFactory:
         *,
         filename: str | None = None,
         content_type: str | None = None,
+        project_id: str | None = None,
     ) -> Asset:
-        return Asset(self._low, _bytes_source(data, filename, content_type))
+        return Asset(self._low, _bytes_source(data, filename, content_type), project_id)
 
     def from_stream(
         self,
@@ -290,20 +392,23 @@ class AssetFactory:
         *,
         filename: str | None = None,
         content_type: str | None = None,
+        project_id: str | None = None,
     ) -> Asset:
+        project_id = optional_project_id(project_id)
         # A stream needs a full pass to hash; buffer it so the dedup probe can run
         # before upload and the bytes can be re-read for the upload itself.
         data = stream.read()
-        return Asset(self._low, _bytes_source(data, filename, content_type))
+        return Asset(self._low, _bytes_source(data, filename, content_type), project_id)
 
-    def from_url(self, url: str) -> Asset:
+    def from_url(self, url: str, *, project_id: str | None = None) -> Asset:
         # Client-side download (not a server-side fetch): the bytes must transit
         # the same blake3 -> dedup -> upload pipeline as every other source.
+        project_id = optional_project_id(project_id)
         resp = httpx.get(url, follow_redirects=True)
         resp.raise_for_status()
         filename = basename(httpx.URL(url).path) or "download.bin"
         ct = resp.headers.get("Content-Type", "").split(";")[0] or None
-        return Asset(self._low, _bytes_source(resp.content, filename, ct))
+        return Asset(self._low, _bytes_source(resp.content, filename, ct), project_id)
 
     def get(self, asset_id: str) -> Asset:
         """Rehydrate an already-committed asset by UUID."""
@@ -325,8 +430,8 @@ class AsyncAssetFactory:
     def __init__(self, low: AsyncComfyLow) -> None:
         self._low = low
 
-    def from_file(self, path: str | PathLike[str]) -> AsyncAsset:
-        return AsyncAsset(self._low, _file_source(path))
+    def from_file(self, path: str | PathLike[str], *, project_id: str | None = None) -> AsyncAsset:
+        return AsyncAsset(self._low, _file_source(path), project_id)
 
     def from_bytes(
         self,
@@ -334,8 +439,9 @@ class AsyncAssetFactory:
         *,
         filename: str | None = None,
         content_type: str | None = None,
+        project_id: str | None = None,
     ) -> AsyncAsset:
-        return AsyncAsset(self._low, _bytes_source(data, filename, content_type))
+        return AsyncAsset(self._low, _bytes_source(data, filename, content_type), project_id)
 
     def from_stream(
         self,
@@ -343,18 +449,21 @@ class AsyncAssetFactory:
         *,
         filename: str | None = None,
         content_type: str | None = None,
+        project_id: str | None = None,
     ) -> AsyncAsset:
+        project_id = optional_project_id(project_id)
         data = stream.read()
-        return AsyncAsset(self._low, _bytes_source(data, filename, content_type))
+        return AsyncAsset(self._low, _bytes_source(data, filename, content_type), project_id)
 
-    async def from_url(self, url: str) -> AsyncAsset:
+    async def from_url(self, url: str, *, project_id: str | None = None) -> AsyncAsset:
+        project_id = optional_project_id(project_id)
         async with httpx.AsyncClient(follow_redirects=True) as client:
             resp = await client.get(url)
             resp.raise_for_status()
             content = resp.content
         filename = basename(httpx.URL(url).path) or "download.bin"
         ct = resp.headers.get("Content-Type", "").split(";")[0] or None
-        return AsyncAsset(self._low, _bytes_source(content, filename, ct))
+        return AsyncAsset(self._low, _bytes_source(content, filename, ct), project_id)
 
     async def get(self, asset_id: str) -> AsyncAsset:
         with translating():

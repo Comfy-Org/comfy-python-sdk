@@ -525,7 +525,11 @@ class Unauthorized(RouterError):
 
 
 class Forbidden(RouterError):
-    """The caller is authenticated but has no access to this model."""
+    """The caller is authenticated but may not do this.
+
+    Raised for no access to a model, and on any route for ``permission_denied``
+    and ``project_frozen``; ``code`` keeps the wire value.
+    """
 
     error_type = "forbidden"
     _spec_meaning_digest: str = "e96ef9663ad4"
