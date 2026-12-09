@@ -214,9 +214,16 @@ class WorkflowInterface:
         return _from_linear_data(linear_data, graph)
 
     @classmethod
-    def detect(cls, graph: Mapping[str, Any]) -> WorkflowInterface:
-        """Guess an interface from an API-format graph with no tags."""
-        inputs, outputs = _detect(graph)
+    def detect(
+        cls, graph: Mapping[str, Any], *, display_names: Mapping[str, str] | None = None
+    ) -> WorkflowInterface:
+        """Guess an interface from an API-format graph with no tags.
+
+        ``display_names`` maps node classes to their default titles, as a node
+        catalog (``/object_info``) gives them. With it, detection tells a
+        custom node title from a default one exactly; without it, it guesses.
+        """
+        inputs, outputs = _detect(graph, display_names)
         return cls(inputs=inputs, outputs=outputs, origin="detected")
 
     @classmethod
@@ -693,9 +700,16 @@ def _is_link(value: Any) -> bool:
 
 
 def _snake(text: str) -> str:
-    """``"Base Color"`` / ``"BaseColor"`` -> ``"base_color"``; never empty."""
-    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text)
-    spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", "_", spaced)
+    """``"Base Color"`` / ``"BaseColor"`` -> ``"base_color"``; never empty.
+
+    CamelCase is split only in text with no spaces: a title such as
+    ``"Turbo LoRA"`` already separates its words, and splitting ``LoRA`` would
+    give ``lo_ra``.
+    """
+    spaced = text
+    if not re.search(r"\s", text):
+        spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", spaced)
+        spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", "_", spaced)
     snake = re.sub(r"[^0-9a-zA-Z]+", "_", spaced).strip("_").lower()
     return snake or "input"
 
@@ -708,24 +722,82 @@ def _node_sort_key(node_id: str) -> tuple[int, ...]:
     return (1,)
 
 
-def _custom_title(node: Mapping[str, Any]) -> str | None:
+#: Node classes whose default title the word rule in :func:`_custom_title`
+#: would read as custom. A snapshot of ComfyUI 0.47.5's ``/object_info``; a
+#: node catalog passed as ``display_names`` replaces it.
+_DEFAULT_TITLES = {
+    "APG": "Adaptive Projected Guidance",
+    "BuildPoseFile": "Create 3D Animation File",
+    "ByteDance2ReferenceNodeV2": "ByteDance Seedance 2.5 Reference to Video",
+    "ColorToRGBInt": "Color Picker",
+    "ComfyAndNode": "And",
+    "ComfyNotNode": "Not",
+    "ComfyOrNode": "Or",
+    "ComfySwitchNode": "If/Else Switch",
+    "ConditioningSetProperties": "Cond Set Props",
+    "ConditioningSetPropertiesAndCombine": "Cond Set Props Combine",
+    "ControlNetApplySD3": "Apply Controlnet with VAE",
+    "DA3Inference": "Run Depth Anything 3",
+    "File3DToSplat": "Get Splat",
+    "Flux2ImageNode": "Flux.2 Image",
+    "Flux31ImageNode": "FLUX 3.1 Image",
+    "Flux3ImageNode": "FLUX 3 Image",
+    "FluxKontextMultiReferenceLatentMethod": "Edit Model Reference Method",
+    "FluxVTONode": "Flux Virtual Try-On",
+    "GeminiImage2Node": "Nano Banana Pro (Google Gemini Image)",
+    "GeminiNanoBanana2": "Nano Banana 2",
+    "GeminiNanoBanana2V2": "Nano Banana 2.1",
+    "GeminiNodeV2": "Google Gemini",
+    "GeminiNodeV3": "Google Gemini",
+    "Kling4ImageNode": "Kling 4.0 Image",
+    "Krea2ImageNode": "Krea 2 Image",
+    "Krea3ImageNode": "Krea 3 Image",
+    "LoadDA3Model": "Load Depth Anything 3",
+    "Mahiro": "Positive-Biased Guidance",
+    "OpenAIGPTImage1": "OpenAI GPT Image 2",
+    "OpenAIGPTImageNodeV2": "OpenAI GPT Image",
+    "OpenAIGPTImageNodeV3": "OpenAI GPT Image 2.6",
+    "PrimitiveString": "Text",
+    "PrimitiveStringMultiline": "Text (Multiline)",
+    "RTDETR_detect": "Run Real-Time Detection (RT-DETR)",
+    "Rodin3D_Gen2": "Rodin 3D Generate - Gen-2 Generate",
+    "TCFG": "Tangential Damping CFG",
+    "TencentHunyuan3D36ImageToModelNode": "Hy3D 3.6: Image(s) to Model",
+    "TencentHunyuan3D36TextToModelNode": "Hy3D 3.6: Text to Model",
+    "TencentModelTo3DUVNode": "Hy3D: Model to UV",
+    "TripoConversionNode": "Tripo: Convert model",
+}
+
+
+def _custom_title(
+    node: Mapping[str, Any], display_names: Mapping[str, str] | None = None
+) -> str | None:
     """The node's title, when someone changed it from the class's own name.
 
     API exports always carry a ``_meta.title``; untouched, it is the class's
-    display name, which this module cannot know without a node catalog. So a
-    title counts as custom only when it shares no words with the class name,
-    which keeps ``"CLIP Text Encode (Prompt)"`` for ``CLIPTextEncode`` out.
+    display name. With ``display_names`` (class name to display name, as a
+    node catalog gives it) the comparison is exact. Without it, a title
+    counts as custom when it holds fewer than half of the class name's words
+    and is not one of the known defaults in :data:`_DEFAULT_TITLES`.
     """
     meta = node.get("_meta")
     title = meta.get("title") if isinstance(meta, Mapping) else None
     class_type = node.get("class_type")
     if not isinstance(title, str) or not title.strip() or not isinstance(class_type, str):
         return None
-    title_words = set(_snake(title).split("_"))
-    class_words = set(_snake(class_type).split("_"))
+    if display_names is not None and class_type in display_names:
+        return None if title == display_names[class_type] else title
+    if title == _DEFAULT_TITLES.get(class_type) or title == class_type:
+        return None
     squashed_title = re.sub(r"[^0-9a-z]", "", title.lower())
     squashed_class = re.sub(r"[^0-9a-z]", "", class_type.lower())
-    if title_words & class_words or squashed_class in squashed_title:
+    if squashed_class in squashed_title:
+        return None
+    class_words = _title_words(class_type, camel=True)
+    title_words = _title_words(title, camel=False) | _title_words(title, camel=True)
+    # A default title spells out most of the class name ("Load Checkpoint"
+    # for CheckpointLoaderSimple); a custom one rarely shares half of it.
+    if 2 * len(class_words & title_words) >= len(class_words):
         return None
     return title
 
@@ -734,6 +806,21 @@ def _raw_title(node: Mapping[str, Any]) -> str:
     meta = node.get("_meta")
     title = meta.get("title") if isinstance(meta, Mapping) else None
     return title if isinstance(title, str) else ""
+
+
+def _stem(word: str) -> str:
+    for suffix in ("ers", "er", "ing", "s"):
+        if len(word) > 4 and word.endswith(suffix):
+            return word[: -len(suffix)]
+    return word
+
+
+def _title_words(text: str, *, camel: bool) -> set[str]:
+    """Lowercased, stemmed words; ``camel`` also splits ``CamelCase``."""
+    if camel:
+        text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text)
+        text = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", "_", text)
+    return {_stem(w) for w in re.split(r"[^0-9a-z]+", text.lower()) if w}
 
 
 def _output_kind(class_type: str) -> str:
@@ -799,7 +886,9 @@ def _detect_widget(
     if widget in _TEXT_WIDGETS:
         if not isinstance(value, str):
             return None
-        if "negative" in widget or "negative" in raw_title.lower():
+        if widget in ("tags", "lyrics"):
+            base = f"{_snake(title)}_{widget}" if title else widget
+        elif "negative" in widget or "negative" in raw_title.lower():
             base = "negative_prompt"
         elif title:
             base = _snake(title)
@@ -844,7 +933,7 @@ def _iter_nodes(graph: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]
 
 
 def _detect(
-    graph: Mapping[str, Any],
+    graph: Mapping[str, Any], display_names: Mapping[str, str] | None = None
 ) -> tuple[tuple[InterfaceInput, ...], tuple[InterfaceOutput, ...]]:
     input_names, output_names = _Namer(), _Namer()
     inputs: list[InterfaceInput] = []
@@ -853,7 +942,7 @@ def _detect(
         class_type = node.get("class_type")
         if not isinstance(class_type, str):
             continue
-        title = _custom_title(node)
+        title = _custom_title(node, display_names)
         widgets = node.get("inputs")
         widgets = widgets if isinstance(widgets, Mapping) else {}
 
