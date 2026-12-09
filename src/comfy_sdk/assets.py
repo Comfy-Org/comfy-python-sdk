@@ -37,6 +37,7 @@ Opener = Callable[[], "tuple[BinaryIO, int | None]"]
 Hasher = Callable[[], str]
 
 _DEFAULT_CT = "application/octet-stream"
+_UNBOUND = object()
 
 
 @dataclass
@@ -73,6 +74,21 @@ class _AssetBase:
         self._job_id: str | None = None
         self._expires_at: datetime | None = None
         self._idempotency_key = _core.new_idempotency_key()
+        # Set on the first upload attempt or a successful commit; `None` is the
+        # workspace default. Rehydrated handles stay unbound.
+        self._bound_project: object = _UNBOUND
+
+    def _check_project(self, project_id: str | None) -> None:
+        """Refuse a project other than the one this handle is pinned to.
+
+        The asset and the upload's idempotency key belong to one project, so
+        neither may be reused in another.
+        """
+        if self._bound_project is not _UNBOUND and self._bound_project != project_id:
+            raise ValueError(
+                "asset_project_mismatch: this asset handle belongs to another project; "
+                "create a new handle to use these bytes in this project"
+            )
 
     @property
     def id(self) -> str | None:
@@ -134,14 +150,16 @@ class Asset(_AssetBase):
 
     def _commit(self, fallback_project_id: str | None) -> str:
         with self._lock:
-            if self._id is not None:
-                return self._id
             # The handle's own project wins; a submit's project is the fallback.
             project_id = self._project_id or fallback_project_id or self._low.project_id
+            self._check_project(project_id)
+            if self._id is not None:
+                return self._id
             digest = self.hash
             with translating():
                 asset = self._existing(digest, project_id)
                 if asset is None:
+                    self._bound_project = project_id  # before the key is first sent
                     fh, size = self._opener()
                     try:
                         asset = self._low.post_assets(
@@ -155,6 +173,7 @@ class Asset(_AssetBase):
                         )
                     finally:
                         fh.close()
+            self._bound_project = project_id
             self._apply(asset)
             assert self._id is not None
             return self._id
@@ -224,20 +243,25 @@ class AsyncAsset(_AssetBase):
     def __init__(self, low: AsyncComfyLow, source: _Source, project_id: str | None = None) -> None:
         super().__init__(source, project_id)
         self._low = low
-        self._lock = asyncio.Lock()
+        # Made on first commit, so the handle is not tied to the loop it was built in.
+        self._lock: asyncio.Lock | None = None
 
     async def commit(self) -> str:
         return await self._commit(None)
 
     async def _commit(self, fallback_project_id: str | None) -> str:
+        if self._lock is None:
+            self._lock = asyncio.Lock()
         async with self._lock:
+            project_id = self._project_id or fallback_project_id or self._low.project_id
+            self._check_project(project_id)
             if self._id is not None:
                 return self._id
-            project_id = self._project_id or fallback_project_id or self._low.project_id
             digest = self.hash
             with translating():
                 asset = await self._existing(digest, project_id)
                 if asset is None:
+                    self._bound_project = project_id  # before the key is first sent
                     fh, size = self._opener()
                     try:
                         asset = await self._low.post_assets(
@@ -251,6 +275,7 @@ class AsyncAsset(_AssetBase):
                         )
                     finally:
                         fh.close()
+            self._bound_project = project_id
             self._apply(asset)
             assert self._id is not None
             return self._id

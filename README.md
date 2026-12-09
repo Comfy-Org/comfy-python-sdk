@@ -467,14 +467,17 @@ job = client.run(wf, project_id="p-render")         # this job only
   string (`""`) counts as unset, so the call falls back to the client default,
   and with no default to the workspace's default project.
 - An asset handle's own `project_id` wins over the `submit`/`run` project, which
-  wins over the client default. A handle that is already committed keeps the
-  asset from its first project and is not re-uploaded into a later one.
+  wins over the client default. A handle belongs to the project it was
+  committed into, or first tried to upload into: using it in a different
+  project raises `ValueError` (`asset_project_mismatch`) without uploading, so
+  create a new handle for each project.
 - The SDK sends the project as the `X-Comfy-Project-ID` header on job
   submission and on asset uploads and lookups only. It is not sent on other
   requests (downloads included) or to Comfy Router. A redirect the API answers
   one of those calls with is followed with the header, as with the request body
-  and `Idempotency-Key`. Reads of an existing job find it in the project it was
-  created in.
+  and `Idempotency-Key`.
+- List, tag and clear calls are not project-scoped; they see the default
+  project. Reads by id find a job or asset wherever it was created.
 - A project id must be 1 to 128 visible ASCII characters. Anything else raises
   `ValueError` before a request is made, as does `.` or `..` as a project or
   user id in a `client.projects` call.

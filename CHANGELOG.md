@@ -18,7 +18,10 @@ the fuller account of each version, including verification notes.
   `""` means unset). The SDK sends it as `X-Comfy-Project-ID` only on job submission and asset
   upload/lookup calls (and on a redirect the API answers those with) -- never on downloads or other
   reads, and never to Comfy Router. A project id that is not 1-128 visible ASCII characters raises
-  `ValueError` before any request. New
+  `ValueError` before any request. An asset handle belongs to the project it was committed into
+  or first tried to upload into; using it in another project raises `ValueError`
+  (`asset_project_mismatch`) without uploading. List, tag and clear calls are
+  not project-scoped. New
   `client.projects` namespace: `list()`, `create(name, *, description=None)`, `get(project_id)`,
   `list_members(project_id)`, `set_member(project_id, user_id, role)` and
   `remove_member(project_id, user_id)`. A workspace without Projects raises `Forbidden` with

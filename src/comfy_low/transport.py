@@ -1131,7 +1131,7 @@ def _member_path(project_id: str, user_id: str) -> str:
 
 def _project_body(name: str, description: str | None) -> dict[str, Any]:
     if not isinstance(name, str) or not name.strip():
-        raise ValueError(f"name must be a non-empty string; got {name!r}")
+        raise ValueError(f"name must be a non-empty string; got {_shape(name)}")
     body: dict[str, Any] = {"name": name}
     if description is not None:
         body["description"] = description
@@ -1140,7 +1140,7 @@ def _project_body(name: str, description: str | None) -> dict[str, Any]:
 
 def _role_body(role: str) -> dict[str, Any]:
     if not isinstance(role, str) or not role:
-        raise ValueError(f"role must be a non-empty string; got {role!r}")
+        raise ValueError(f"role must be a non-empty string; got {_shape(role)}")
     return {"role": role}
 
 

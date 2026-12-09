@@ -223,6 +223,129 @@ async def test_concurrent_async_commits_upload_once(server) -> None:
     assert server.state.upload_count == 1
 
 
+def test_two_threads_submitting_one_handle_upload_once(server) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with Comfy() as client:
+        handle = client.assets.from_bytes(b"x", filename="a.png")
+        wf = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"image": handle}}}
+        )
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda _: client.submit(wf, project_id="p-call"), range(2)))
+    assert server.state.upload_count == 1
+    assert server.state.submit_count == 2
+
+
+def test_async_handle_commits_in_a_later_event_loop(server) -> None:
+    import asyncio
+
+    async def make() -> tuple[AsyncComfy, object]:
+        client = AsyncComfy()
+        return client, client.assets.from_bytes(b"x", filename="a.png")
+
+    async def commit(client: AsyncComfy, handle) -> str:
+        try:
+            return await handle.commit()
+        finally:
+            await client.aclose()
+
+    client, handle = asyncio.run(make())
+    assert asyncio.run(commit(client, handle))
+    assert server.state.upload_count == 1
+
+
+def _one_handle_workflow(client):
+    handle = client.assets.from_bytes(b"x", filename="a.png")
+    wf = client.workflows.from_json({"1": {"class_type": "LoadImage", "inputs": {"image": handle}}})
+    return handle, wf
+
+
+def test_committed_handle_refuses_another_project(server) -> None:
+    with Comfy() as client:
+        _, wf = _one_handle_workflow(client)
+        client.submit(wf, project_id="p-a")
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            client.submit(wf, project_id="p-b")
+    assert server.state.upload_count == 1
+    assert _jobs_headers(server) == ["p-a"]
+
+
+def test_refused_lookup_does_not_pin_the_project(server) -> None:
+    server.state.from_hash_error = (403, "project_frozen")
+    with Comfy() as client:
+        _, wf = _one_handle_workflow(client)
+        with pytest.raises(Forbidden):
+            client.submit(wf, project_id="p-a")
+        server.state.from_hash_error = None
+        client.submit(wf, project_id="p-b")
+    assert _jobs_headers(server) == ["p-b"]
+
+
+def test_failed_upload_pins_the_project(server) -> None:
+    server.state.reject_hash_mismatch = True
+    with Comfy() as client:
+        _, wf = _one_handle_workflow(client)
+        with pytest.raises(ComfyError):
+            client.submit(wf, project_id="p-a")
+        server.state.reject_hash_mismatch = False
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            client.submit(wf, project_id="p-b")
+        assert server.state.upload_count == 1
+        client.submit(wf, project_id="p-a")
+    assert server.state.upload_count == 2
+    assert _jobs_headers(server) == ["p-a"]
+
+
+def test_same_project_reuses_the_committed_asset(server) -> None:
+    with Comfy(project_id="p-a") as client:
+        handle, wf = _one_handle_workflow(client)
+        first = handle.commit()
+        client.submit(wf)
+        client.submit(wf, project_id="p-a")
+        assert handle.commit() == first
+    assert server.state.upload_count == 1
+
+
+async def test_async_committed_handle_refuses_another_project(server) -> None:
+    async with AsyncComfy() as client:
+        handle = client.assets.from_bytes(b"x", project_id="p-a")
+        await handle.commit()
+        wf = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"image": handle}}}
+        )
+        await client.submit(wf, project_id="p-b")  # the handle's own project still wins
+        other = client.assets.from_bytes(b"y")
+        await other.commit()
+        wf2 = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"image": other}}}
+        )
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            await client.submit(wf2, project_id="p-b")
+    assert server.state.upload_count == 2
+
+
+def test_rehydrated_handle_is_not_pinned(server) -> None:
+    with Comfy() as client:
+        handle = client.assets.get("asset_out_01")
+        wf = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"image": handle}}}
+        )
+        client.submit(wf, project_id="p-a")
+        client.submit(wf, project_id="p-b")
+    assert server.state.upload_count == 0
+
+
+def test_bad_name_and_role_do_not_echo_the_value(server) -> None:
+    with Comfy() as client:
+        with pytest.raises(ValueError) as info:
+            client.projects.create("   ")
+        assert "length 3" in str(info.value)
+        with pytest.raises(ValueError) as info:
+            client.projects.set_member("p-1", "u-1", "")
+        assert "length 0" in str(info.value)
+
+
 # -- local validation ----------------------------------------------------------
 
 
