@@ -779,15 +779,17 @@ class _Prepared:
             h.update(extra)
         return h
 
-    def project_headers(self, project_id: str | None) -> dict[str, str]:
+    def project_headers(self, project_id: str | None, use_default: bool = True) -> dict[str, str]:
         """``X-Comfy-Project-ID`` for one of the four calls the server reads it on.
 
         The per-call value, else the client default; empty when neither is
-        set. Only job submission and the asset create/lookup calls add this:
-        any other request (a download especially, which redirects to a storage
-        host that would receive a custom header) must not carry it.
+        set. ``use_default=False`` means ``project_id`` is already resolved, so
+        ``None`` sends no header (the workspace default project). Only job
+        submission and the asset create/lookup calls add this: any other request
+        (a download especially, which redirects to a storage host that would
+        receive a custom header) must not carry it.
         """
-        pid = optional_project_id(project_id) or self.project_id
+        pid = optional_project_id(project_id) or (self.project_id if use_default else None)
         return {PROJECT_ID_HEADER: pid} if pid else {}
 
     def parse_or_raise(self, resp: httpx.Response, ok: tuple[int, ...]) -> dict[str, Any]:
@@ -1291,10 +1293,11 @@ class ComfyLow:
         idempotency_key: str | None = None,
         file_size: int | None = None,
         project_id: str | None = None,
+        use_default_project: bool = True,
         timeout: Any = _UNSET,
     ) -> Asset:
         """POST /api/v2/assets — streaming multipart upload."""
-        project_headers = self._p.project_headers(project_id)
+        project_headers = self._p.project_headers(project_id, use_default_project)
         if file_size is None:
             file_size = _multipart.file_size_of(file)
         fields: list[tuple[str, str]] = [
@@ -1333,6 +1336,7 @@ class ComfyLow:
         file_path: str | None = None,
         tags: list[str] | None = None,
         project_id: str | None = None,
+        use_default_project: bool = True,
         timeout: Any = _UNSET,
     ) -> Asset:
         """POST /api/v2/assets/from-hash — dedup mint over existing bytes."""
@@ -1344,7 +1348,7 @@ class ComfyLow:
         resp = self.raw_request(
             "POST",
             "/assets/from-hash",
-            headers=self._p.project_headers(project_id),
+            headers=self._p.project_headers(project_id, use_default_project),
             json=payload,
             timeout=timeout,
         )
@@ -1352,13 +1356,18 @@ class ComfyLow:
         return Asset.model_validate(data)
 
     def head_asset_by_hash(
-        self, hash: str, *, project_id: str | None = None, timeout: Any = _UNSET
+        self,
+        hash: str,
+        *,
+        project_id: str | None = None,
+        use_default_project: bool = True,
+        timeout: Any = _UNSET,
     ) -> bool:
         """HEAD /api/v2/assets/by-hash/{hash} — existence probe."""
         resp = self.raw_request(
             "HEAD",
             f"/assets/by-hash/{hash}",
-            headers=self._p.project_headers(project_id),
+            headers=self._p.project_headers(project_id, use_default_project),
             timeout=timeout,
         )
         if resp.status_code == 200:
@@ -1930,9 +1939,10 @@ class AsyncComfyLow:
         idempotency_key: str | None = None,
         file_size: int | None = None,
         project_id: str | None = None,
+        use_default_project: bool = True,
         timeout: Any = _UNSET,
     ) -> Asset:
-        project_headers = self._p.project_headers(project_id)
+        project_headers = self._p.project_headers(project_id, use_default_project)
         if file_size is None:
             file_size = _multipart.file_size_of(file)
         fields: list[tuple[str, str]] = [
@@ -1980,6 +1990,7 @@ class AsyncComfyLow:
         file_path: str | None = None,
         tags: list[str] | None = None,
         project_id: str | None = None,
+        use_default_project: bool = True,
         timeout: Any = _UNSET,
     ) -> Asset:
         payload: dict[str, Any] = {"hash": hash}
@@ -1990,7 +2001,7 @@ class AsyncComfyLow:
         resp = await self.raw_request(
             "POST",
             "/assets/from-hash",
-            headers=self._p.project_headers(project_id),
+            headers=self._p.project_headers(project_id, use_default_project),
             json=payload,
             timeout=timeout,
         )
@@ -1998,12 +2009,17 @@ class AsyncComfyLow:
         return Asset.model_validate(data)
 
     async def head_asset_by_hash(
-        self, hash: str, *, project_id: str | None = None, timeout: Any = _UNSET
+        self,
+        hash: str,
+        *,
+        project_id: str | None = None,
+        use_default_project: bool = True,
+        timeout: Any = _UNSET,
     ) -> bool:
         resp = await self.raw_request(
             "HEAD",
             f"/assets/by-hash/{hash}",
-            headers=self._p.project_headers(project_id),
+            headers=self._p.project_headers(project_id, use_default_project),
             timeout=timeout,
         )
         if resp.status_code == 200:

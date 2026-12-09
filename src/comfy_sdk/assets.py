@@ -180,6 +180,7 @@ class Asset(_AssetBase):
                             idempotency_key=self._idempotency_key,
                             file_size=size,
                             project_id=project_id,
+                            use_default_project=False,
                         )
                     finally:
                         fh.close()
@@ -189,16 +190,22 @@ class Asset(_AssetBase):
             return self._id
 
     def _existing(self, digest: str, project_id: str | None) -> LowAsset | None:
-        """The asset minted over bytes the server already has, or ``None``."""
+        """The asset minted over bytes the server already has, or ``None``.
+
+        ``project_id`` is resolved (``None`` is the workspace default), so the
+        transport must not substitute its own default.
+        """
         if project_id is None:
-            if not self._low.head_asset_by_hash(digest):
+            if not self._low.head_asset_by_hash(digest, use_default_project=False):
                 return None
-            return self._low.asset_from_hash(digest, file_path=self._file_path)
+            return self._low.asset_from_hash(
+                digest, file_path=self._file_path, use_default_project=False
+            )
         # HEAD answers a project refusal with no body (a 404 reads as "absent",
         # a 403 loses its code); from-hash refusals carry their code.
         try:
             return self._low.asset_from_hash(
-                digest, file_path=self._file_path, project_id=project_id
+                digest, file_path=self._file_path, project_id=project_id, use_default_project=False
             )
         except ApiError as exc:
             if exc.code == "blob_not_found":
@@ -287,6 +294,7 @@ class AsyncAsset(_AssetBase):
                             idempotency_key=self._idempotency_key,
                             file_size=size,
                             project_id=project_id,
+                            use_default_project=False,
                         )
                     finally:
                         fh.close()
@@ -298,12 +306,14 @@ class AsyncAsset(_AssetBase):
     async def _existing(self, digest: str, project_id: str | None) -> LowAsset | None:
         """See :meth:`Asset._existing`."""
         if project_id is None:
-            if not await self._low.head_asset_by_hash(digest):
+            if not await self._low.head_asset_by_hash(digest, use_default_project=False):
                 return None
-            return await self._low.asset_from_hash(digest, file_path=self._file_path)
+            return await self._low.asset_from_hash(
+                digest, file_path=self._file_path, use_default_project=False
+            )
         try:
             return await self._low.asset_from_hash(
-                digest, file_path=self._file_path, project_id=project_id
+                digest, file_path=self._file_path, project_id=project_id, use_default_project=False
             )
         except ApiError as exc:
             if exc.code == "blob_not_found":

@@ -329,6 +329,36 @@ async def test_async_pinned_handle_still_reads_without_a_project(server) -> None
     assert server.state.upload_count == 1
 
 
+def test_submit_into_the_workspace_default_ignores_the_handle_clients_default(server) -> None:
+    with Comfy(project_id="p-a") as maker, Comfy() as submitter:
+        handle = maker.assets.from_bytes(b"x", filename="a.png")
+        wf = submitter.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"image": handle}}}
+        )
+        submitter.submit(wf)
+        assert [v for (_, _, v) in server.state.project_headers] == [None, None, None]
+        assert server.state.upload_count == 1
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            submitter.submit(wf, project_id="p-a")  # pinned to the workspace default
+        # A plain commit of a fresh handle still uses its own client's default.
+        maker.assets.from_bytes(b"y").commit()
+    assert server.state.project_headers[-1][2] == "p-a"
+
+
+async def test_async_submit_into_the_workspace_default(server) -> None:
+    async with AsyncComfy(project_id="p-a") as maker, AsyncComfy() as submitter:
+        handle = maker.assets.from_bytes(b"x", filename="a.png")
+        wf = submitter.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"image": handle}}}
+        )
+        await submitter.submit(wf)
+        assert [v for (_, _, v) in server.state.project_headers] == [None, None, None]
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            await submitter.submit(wf, project_id="p-a")
+        await maker.assets.from_bytes(b"y").commit()
+    assert server.state.project_headers[-1][2] == "p-a"
+
+
 def test_same_project_reuses_the_committed_asset(server) -> None:
     with Comfy(project_id="p-a") as client:
         handle, wf = _one_handle_workflow(client)
