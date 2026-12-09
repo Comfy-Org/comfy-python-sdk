@@ -466,8 +466,11 @@ job = client.run(wf, project_id="p-render")         # this job only
 - A per-call `project_id` wins over the client default. `None` or an empty
   string (`""`) counts as unset, so the call falls back to the client default,
   and with no default to the workspace's default project.
-- An asset handle's own `project_id` wins over the `submit`/`run` project, which
-  wins over the client default. A handle belongs to the project it was
+- An asset handle's own `project_id` must match the job's project (the
+  `submit`/`run` project, else the client default, else the workspace default
+  project): a job reads only assets in its own project, so a mismatch raises
+  `ValueError` (`asset_project_mismatch`) before any request. A handle without
+  its own project uses the job's. A handle belongs to the project it was
   committed into, or first tried to upload into: using it in a different
   project raises `ValueError` (`asset_project_mismatch`) without uploading, so
   create a new handle for each project.

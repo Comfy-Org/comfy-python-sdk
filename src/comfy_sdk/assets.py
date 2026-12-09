@@ -90,6 +90,15 @@ class _AssetBase:
                 "create a new handle to use these bytes in this project"
             )
 
+    def _check_job_project(self, job_project_id: str | None) -> None:
+        """Refuse a handle whose own project is not the job's: a job reads only
+        assets in its own project."""
+        if self._project_id is not None and self._project_id != job_project_id:
+            raise ValueError(
+                "asset_project_mismatch: this asset handle's project_id is not the "
+                "job's project; a job can only read assets in its own project"
+            )
+
     @property
     def id(self) -> str | None:
         return self._id
@@ -156,7 +165,8 @@ class Asset(_AssetBase):
         handle pinned elsewhere is refused. A plain read just returns the id.
         """
         with self._lock:
-            # The handle's own project wins; a submit's project is the fallback.
+            if placing:
+                self._check_job_project(fallback_project_id)
             project_id = self._project_id or (
                 fallback_project_id if placing else self._low.project_id
             )
@@ -271,6 +281,8 @@ class AsyncAsset(_AssetBase):
         if self._lock is None:
             self._lock = asyncio.Lock()
         async with self._lock:
+            if placing:
+                self._check_job_project(fallback_project_id)
             project_id = self._project_id or (
                 fallback_project_id if placing else self._low.project_id
             )

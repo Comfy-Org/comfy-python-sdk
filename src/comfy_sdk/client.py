@@ -425,7 +425,8 @@ class Comfy:
 
         ``project_id`` (preview) creates the job in that project instead of
         the client's default; asset handles in the workflow that name no
-        project of their own are uploaded there too. An id that is not 1-128
+        project of their own are uploaded there too, and one naming another
+        project raises ``ValueError``. An id that is not 1-128
         visible ASCII characters raises ``ValueError`` before any request.
         """
         _guard_ui_format(workflow)
