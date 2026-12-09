@@ -276,8 +276,9 @@ def to_sdk_error(exc: ApiError) -> ComfyError:
             organization_id=exc.organization_id,
         )
     message = str(exc)
-    if exc.code in _MESSAGE_BY_CODE:
-        message = f"{_MESSAGE_BY_CODE[exc.code]}: {message}"
+    prefix = _MESSAGE_BY_CODE.get(exc.code)
+    if prefix and not message.startswith(prefix):
+        message = f"{prefix}: {message}"
     cls = _class_for(exc)
     if issubclass(cls, RouterError):
         # `RouterError` spells the bucket `error_type` rather than `code` (it

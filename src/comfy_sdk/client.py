@@ -364,8 +364,8 @@ class Comfy:
         handles = _core.find_asset_handles(workflow.json)
         refs: dict[int, dict[str, Any]] = {}
         for h in handles:
-            h._commit(project_id)
-            refs[id(h)] = h.as_reference()
+            asset_id = h._commit(project_id)
+            refs[id(h)] = _core.asset_reference(asset_id, hash=h._hash, file_path=h._file_path)
         return _core.substitute_asset_handles(workflow.json, refs)
 
     def submit(
@@ -437,7 +437,8 @@ class Comfy:
             else _core.new_idempotency_key()
         )
         project_id = optional_project_id(project_id)
-        graph = self._materialize(workflow, project_id)
+        # A handle made by another client must still upload into this job's project.
+        graph = self._materialize(workflow, project_id or self._low.project_id)
         extra_data = _core.extra_data_for(api_key)
         deadline = _now() + _QUEUE_RETRY_BUDGET
         # The key is a local of this frame, so anything that propagates past
@@ -614,8 +615,8 @@ class AsyncComfy:
         handles = _core.find_asset_handles(workflow.json)
         refs: dict[int, dict[str, Any]] = {}
         for h in handles:
-            await h._commit(project_id)
-            refs[id(h)] = await h.as_reference()
+            asset_id = await h._commit(project_id)
+            refs[id(h)] = _core.asset_reference(asset_id, hash=h._hash, file_path=h._file_path)
         return _core.substitute_asset_handles(workflow.json, refs)
 
     async def submit(
@@ -637,7 +638,7 @@ class AsyncComfy:
             else _core.new_idempotency_key()
         )
         project_id = optional_project_id(project_id)
-        graph = await self._materialize(workflow, project_id)
+        graph = await self._materialize(workflow, project_id or self._low.project_id)
         extra_data = _core.extra_data_for(api_key)
         deadline = _now() + _QUEUE_RETRY_BUDGET
         # See :meth:`Comfy.submit` — same stamp, and here it also rides out on

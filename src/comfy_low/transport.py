@@ -1206,6 +1206,11 @@ class ComfyLow:
         """
         return bool(self._p.api_key)
 
+    @property
+    def project_id(self) -> str | None:
+        """The default project sent when a call names none, or ``None``."""
+        return self._p.project_id
+
     def __repr__(self) -> str:
         return (
             f"{type(self).__name__}(base_url={self.safe_base_url!r}, "
@@ -1844,6 +1849,11 @@ class AsyncComfyLow:
     def authenticated(self) -> bool:
         """Whether a credential is attached — mirrors :attr:`ComfyLow.authenticated`."""
         return bool(self._p.api_key)
+
+    @property
+    def project_id(self) -> str | None:
+        """Mirrors :attr:`ComfyLow.project_id`."""
+        return self._p.project_id
 
     def __repr__(self) -> str:
         return (

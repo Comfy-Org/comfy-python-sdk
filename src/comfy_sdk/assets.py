@@ -3,7 +3,8 @@
 ``client.assets.from_*`` returns a **lazy** :class:`Asset` handle: no network at
 construction. On first use (``commit``/``as_reference``/submit) the handle hashes
 its bytes locally with blake3, probes the server's dedup fast-path
-(``HEAD by-hash`` then ``from-hash`` mint over existing bytes), and only streams a
+(``HEAD by-hash`` then ``from-hash`` mint over existing bytes; ``from-hash``
+alone when a project is in effect), and only streams a
 full ``multipart`` upload when the server does not already have the bytes. Because
 the handle carries an idempotency key, re-running a script re-uploads nothing
 whose bytes already made it to the server.
@@ -11,7 +12,9 @@ whose bytes already made it to the server.
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,6 +25,7 @@ from typing import BinaryIO
 
 import httpx
 
+from comfy_low.errors import ApiError
 from comfy_low.models import Asset as LowAsset
 from comfy_low.transport import AsyncComfyLow, ComfyLow, optional_project_id
 
@@ -121,39 +125,56 @@ class Asset(_AssetBase):
     def __init__(self, low: ComfyLow, source: _Source, project_id: str | None = None) -> None:
         super().__init__(source, project_id)
         self._low = low
+        # One commit per handle: concurrent submits must not both upload.
+        self._lock = threading.Lock()
 
     def commit(self) -> str:
         """Force the hash/dedup/upload now; return the asset UUID."""
         return self._commit(None)
 
     def _commit(self, fallback_project_id: str | None) -> str:
-        # The handle's own project wins; a submit's project is the fallback.
-        if self._id is not None:
+        with self._lock:
+            if self._id is not None:
+                return self._id
+            # The handle's own project wins; a submit's project is the fallback.
+            project_id = self._project_id or fallback_project_id or self._low.project_id
+            digest = self.hash
+            with translating():
+                asset = self._existing(digest, project_id)
+                if asset is None:
+                    fh, size = self._opener()
+                    try:
+                        asset = self._low.post_assets(
+                            fh,
+                            self._content_type,
+                            self._file_path,
+                            expected_hash=digest,
+                            idempotency_key=self._idempotency_key,
+                            file_size=size,
+                            project_id=project_id,
+                        )
+                    finally:
+                        fh.close()
+            self._apply(asset)
+            assert self._id is not None
             return self._id
-        project_id = self._project_id or fallback_project_id
-        digest = self.hash
-        with translating():
-            if self._low.head_asset_by_hash(digest, project_id=project_id):
-                asset = self._low.asset_from_hash(
-                    digest, file_path=self._file_path, project_id=project_id
-                )
-            else:
-                fh, size = self._opener()
-                try:
-                    asset = self._low.post_assets(
-                        fh,
-                        self._content_type,
-                        self._file_path,
-                        expected_hash=digest,
-                        idempotency_key=self._idempotency_key,
-                        file_size=size,
-                        project_id=project_id,
-                    )
-                finally:
-                    fh.close()
-        self._apply(asset)
-        assert self._id is not None
-        return self._id
+
+    def _existing(self, digest: str, project_id: str | None) -> LowAsset | None:
+        """The asset minted over bytes the server already has, or ``None``."""
+        if project_id is None:
+            if not self._low.head_asset_by_hash(digest):
+                return None
+            return self._low.asset_from_hash(digest, file_path=self._file_path)
+        # HEAD answers a project refusal with no body (a 404 reads as "absent",
+        # a 403 loses its code); from-hash refusals carry their code.
+        try:
+            return self._low.asset_from_hash(
+                digest, file_path=self._file_path, project_id=project_id
+            )
+        except ApiError as exc:
+            if exc.code == "blob_not_found":
+                return None
+            raise
 
     def delete(self) -> None:
         """Delete this asset from storage."""
@@ -203,37 +224,51 @@ class AsyncAsset(_AssetBase):
     def __init__(self, low: AsyncComfyLow, source: _Source, project_id: str | None = None) -> None:
         super().__init__(source, project_id)
         self._low = low
+        self._lock = asyncio.Lock()
 
     async def commit(self) -> str:
         return await self._commit(None)
 
     async def _commit(self, fallback_project_id: str | None) -> str:
-        if self._id is not None:
+        async with self._lock:
+            if self._id is not None:
+                return self._id
+            project_id = self._project_id or fallback_project_id or self._low.project_id
+            digest = self.hash
+            with translating():
+                asset = await self._existing(digest, project_id)
+                if asset is None:
+                    fh, size = self._opener()
+                    try:
+                        asset = await self._low.post_assets(
+                            fh,
+                            self._content_type,
+                            self._file_path,
+                            expected_hash=digest,
+                            idempotency_key=self._idempotency_key,
+                            file_size=size,
+                            project_id=project_id,
+                        )
+                    finally:
+                        fh.close()
+            self._apply(asset)
+            assert self._id is not None
             return self._id
-        project_id = self._project_id or fallback_project_id
-        digest = self.hash
-        with translating():
-            if await self._low.head_asset_by_hash(digest, project_id=project_id):
-                asset = await self._low.asset_from_hash(
-                    digest, file_path=self._file_path, project_id=project_id
-                )
-            else:
-                fh, size = self._opener()
-                try:
-                    asset = await self._low.post_assets(
-                        fh,
-                        self._content_type,
-                        self._file_path,
-                        expected_hash=digest,
-                        idempotency_key=self._idempotency_key,
-                        file_size=size,
-                        project_id=project_id,
-                    )
-                finally:
-                    fh.close()
-        self._apply(asset)
-        assert self._id is not None
-        return self._id
+
+    async def _existing(self, digest: str, project_id: str | None) -> LowAsset | None:
+        """See :meth:`Asset._existing`."""
+        if project_id is None:
+            if not await self._low.head_asset_by_hash(digest):
+                return None
+            return await self._low.asset_from_hash(digest, file_path=self._file_path)
+        try:
+            return await self._low.asset_from_hash(
+                digest, file_path=self._file_path, project_id=project_id
+            )
+        except ApiError as exc:
+            if exc.code == "blob_not_found":
+                return None
+            raise
 
     async def delete(self) -> None:
         """Delete this asset from storage."""
@@ -309,6 +344,7 @@ class AssetFactory:
         content_type: str | None = None,
         project_id: str | None = None,
     ) -> Asset:
+        project_id = optional_project_id(project_id)
         # A stream needs a full pass to hash; buffer it so the dedup probe can run
         # before upload and the bytes can be re-read for the upload itself.
         data = stream.read()
@@ -365,6 +401,7 @@ class AsyncAssetFactory:
         content_type: str | None = None,
         project_id: str | None = None,
     ) -> AsyncAsset:
+        project_id = optional_project_id(project_id)
         data = stream.read()
         return AsyncAsset(self._low, _bytes_source(data, filename, content_type), project_id)
 

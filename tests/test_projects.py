@@ -137,7 +137,7 @@ def test_asset_project_precedence(server) -> None:
         )
         client.submit(wf, project_id="p-call")
     by_route = [(m, p, v) for (m, p, v) in server.state.project_headers if "/assets" in p]
-    # HEAD probe + upload for each handle, in workflow order.
+    # from-hash probe + upload for each handle, in workflow order.
     assert [v for (_, _, v) in by_route] == ["p-asset", "p-asset", "p-call", "p-call"]
     assert _jobs_headers(server) == ["p-call"]
 
@@ -166,10 +166,61 @@ def test_from_hash_carries_project(server) -> None:
         asset = client.assets.from_bytes(b"x", project_id="p-asset")
         server.state.known_hashes = {asset.hash}
         asset.commit()
-    assert server.state.project_headers == [
-        ("HEAD", f"/api/v2/assets/by-hash/{asset.hash}", "p-asset"),
-        ("POST", "/api/v2/assets/from-hash", "p-asset"),
-    ]
+    # With a project the body-less HEAD probe is skipped: from-hash alone.
+    assert server.state.project_headers == [("POST", "/api/v2/assets/from-hash", "p-asset")]
+    assert server.state.head_count == 0
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "cls"),
+    [(403, "project_frozen", Forbidden), (404, "not_found", NotFound)],
+)
+def test_project_refusal_on_asset_keeps_code_and_skips_upload(server, status, code, cls) -> None:
+    server.state.from_hash_error = (status, code)
+    with Comfy(project_id="p-default") as client, pytest.raises(cls) as info:
+        client.assets.from_bytes(b"x").commit()
+    assert info.value.code == code
+    assert server.state.upload_count == 0
+
+
+async def test_project_refusal_on_asset_async(server) -> None:
+    server.state.from_hash_error = (403, "project_frozen")
+    async with AsyncComfy() as client:
+        with pytest.raises(Forbidden) as info:
+            await client.assets.from_bytes(b"x", project_id="p-asset").commit()
+    assert info.value.code == "project_frozen"
+    assert server.state.upload_count == 0
+
+
+def test_handle_from_another_client_uploads_into_the_submitting_project(server) -> None:
+    with Comfy(project_id="p-maker") as maker, Comfy(project_id="p-submitter") as submitter:
+        handle = maker.assets.from_bytes(b"x", filename="a.png")
+        wf = submitter.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"image": handle}}}
+        )
+        submitter.submit(wf)
+    assert {v for (_, _, v) in server.state.project_headers} == {"p-submitter"}
+
+
+def test_concurrent_commits_upload_once(server) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with Comfy() as client:
+        handle = client.assets.from_bytes(b"x", filename="a.png")
+        with ThreadPoolExecutor(4) as pool:
+            ids = set(pool.map(lambda _: handle.commit(), range(4)))
+    assert len(ids) == 1
+    assert server.state.upload_count == 1
+
+
+async def test_concurrent_async_commits_upload_once(server) -> None:
+    import asyncio
+
+    async with AsyncComfy() as client:
+        handle = client.assets.from_bytes(b"x", filename="a.png")
+        ids = set(await asyncio.gather(*(handle.commit() for _ in range(4))))
+    assert len(ids) == 1
+    assert server.state.upload_count == 1
 
 
 # -- local validation ----------------------------------------------------------
@@ -187,6 +238,10 @@ def test_bad_project_id_raises_before_any_request(server, bad) -> None:
             client.submit(client.workflows.from_json(_GRAPH), project_id=bad)
         with pytest.raises(ValueError):
             client.assets.from_bytes(b"x", project_id=bad)
+        stream = io.BytesIO(b"x")
+        with pytest.raises(ValueError):
+            client.assets.from_stream(stream, project_id=bad)
+        assert stream.tell() == 0  # refused before the stream was read
         with pytest.raises(ValueError):
             client.projects.get(bad)
         with pytest.raises(ValueError):
@@ -235,8 +290,10 @@ async def test_bad_project_id_raises_before_any_request_async(server, bad, tmp_p
             client.assets.from_bytes(b"x", project_id=bad)
         with pytest.raises(ValueError):
             client.assets.from_file(path, project_id=bad)
+        stream = io.BytesIO(b"x")
         with pytest.raises(ValueError):
-            client.assets.from_stream(io.BytesIO(b"x"), project_id=bad)
+            client.assets.from_stream(stream, project_id=bad)
+        assert stream.tell() == 0
         with pytest.raises(ValueError):
             await client.assets.from_url(f"{server.base_url}/unused", project_id=bad)
     assert server.state.project_headers == []
@@ -372,6 +429,14 @@ def test_projects_not_available_message(server) -> None:
     with Comfy() as client, pytest.raises(Forbidden) as info:
         client.projects.create("x")
     assert "Projects is not enabled for this workspace" in str(info.value)
+
+
+def test_projects_not_available_prefix_not_repeated(server) -> None:
+    prefix = "Projects is not enabled for this workspace"
+    server.state.projects_error = (403, "projects_not_available", prefix, None)
+    with Comfy() as client, pytest.raises(Forbidden) as info:
+        client.projects.list()
+    assert str(info.value).count(prefix) == 1
 
 
 async def test_projects_not_available_async(server) -> None:

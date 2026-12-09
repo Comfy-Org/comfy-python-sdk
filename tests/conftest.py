@@ -462,6 +462,8 @@ class ServerState:
     projects_error: tuple[int, str, str, dict | None] | None = None
     # When set, POST /jobs answers 307 to this URL instead of creating a job.
     jobs_redirect_to: str | None = None
+    # When set, POST /assets/from-hash answers this (status, code) error.
+    from_hash_error: tuple[int, str] | None = None
     model_run_count: int = 0
     # The raw JSON body of the last model run — the partner model's *native*
     # input, with no `{model, arguments}` envelope around it, exactly as Router
@@ -1049,7 +1051,10 @@ def _make_handler(state: ServerState):
         def _post_from_hash(self) -> None:
             state.from_hash_count += 1
             body = json.loads(self._read_body() or b"{}")
-            if body.get("hash") in state.known_hashes:
+            if state.from_hash_error is not None:
+                status, code = state.from_hash_error
+                self._err(status, code, "refused")
+            elif body.get("hash") in state.known_hashes:
                 self._json(201, _asset_json("asset_dedup_01", body["hash"], False, 33))
             else:
                 self._err(404, "blob_not_found", "no such blob")

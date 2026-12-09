@@ -471,8 +471,10 @@ job = client.run(wf, project_id="p-render")         # this job only
   asset from its first project and is not re-uploaded into a later one.
 - The SDK sends the project as the `X-Comfy-Project-ID` header on job
   submission and on asset uploads and lookups only. It is not sent on other
-  requests (downloads included) or to Comfy Router. Reads of an existing job
-  find it in the project it was created in.
+  requests (downloads included) or to Comfy Router. A redirect the API answers
+  one of those calls with is followed with the header, as with the request body
+  and `Idempotency-Key`. Reads of an existing job find it in the project it was
+  created in.
 - A project id must be 1 to 128 visible ASCII characters. Anything else raises
   `ValueError` before a request is made, as does `.` or `..` as a project or
   user id in a `client.projects` call.
