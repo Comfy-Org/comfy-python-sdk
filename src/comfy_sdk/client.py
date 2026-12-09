@@ -364,7 +364,7 @@ class Comfy:
         handles = _core.find_asset_handles(workflow.json)
         refs: dict[int, dict[str, Any]] = {}
         for h in handles:
-            asset_id = h._commit(project_id)
+            asset_id = h._commit(project_id, placing=True)
             refs[id(h)] = _core.asset_reference(asset_id, hash=h._hash, file_path=h._file_path)
         return _core.substitute_asset_handles(workflow.json, refs)
 
@@ -615,7 +615,7 @@ class AsyncComfy:
         handles = _core.find_asset_handles(workflow.json)
         refs: dict[int, dict[str, Any]] = {}
         for h in handles:
-            asset_id = await h._commit(project_id)
+            asset_id = await h._commit(project_id, placing=True)
             refs[id(h)] = _core.asset_reference(asset_id, hash=h._hash, file_path=h._file_path)
         return _core.substitute_asset_handles(workflow.json, refs)
 

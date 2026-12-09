@@ -148,10 +148,20 @@ class Asset(_AssetBase):
         """Force the hash/dedup/upload now; return the asset UUID."""
         return self._commit(None)
 
-    def _commit(self, fallback_project_id: str | None) -> str:
+    def _commit(self, fallback_project_id: str | None, *, placing: bool = False) -> str:
+        """Commit and return the asset id.
+
+        ``placing`` means a job is being created in ``fallback_project_id``
+        (already resolved; ``None`` is the workspace default), so a committed
+        handle pinned elsewhere is refused. A plain read just returns the id.
+        """
         with self._lock:
             # The handle's own project wins; a submit's project is the fallback.
-            project_id = self._project_id or fallback_project_id or self._low.project_id
+            project_id = self._project_id or (
+                fallback_project_id if placing else self._low.project_id
+            )
+            if self._id is not None and not placing:
+                return self._id
             self._check_project(project_id)
             if self._id is not None:
                 return self._id
@@ -249,11 +259,16 @@ class AsyncAsset(_AssetBase):
     async def commit(self) -> str:
         return await self._commit(None)
 
-    async def _commit(self, fallback_project_id: str | None) -> str:
+    async def _commit(self, fallback_project_id: str | None, *, placing: bool = False) -> str:
+        """See :meth:`Asset._commit`."""
         if self._lock is None:
             self._lock = asyncio.Lock()
         async with self._lock:
-            project_id = self._project_id or fallback_project_id or self._low.project_id
+            project_id = self._project_id or (
+                fallback_project_id if placing else self._low.project_id
+            )
+            if self._id is not None and not placing:
+                return self._id
             self._check_project(project_id)
             if self._id is not None:
                 return self._id

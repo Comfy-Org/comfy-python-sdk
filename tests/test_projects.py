@@ -297,6 +297,38 @@ def test_failed_upload_pins_the_project(server) -> None:
     assert _jobs_headers(server) == ["p-a"]
 
 
+def test_pinned_handle_still_reads_without_a_project(server) -> None:
+    with Comfy() as client:
+        handle, wf = _one_handle_workflow(client)
+        client.submit(wf, project_id="p-a")
+        assert handle.commit() == handle.id
+        assert handle.as_reference()["info"]["id"] == handle.id
+        assert handle.get_download_url().url
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            client.submit(wf, project_id="p-b")
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            client.submit(wf)  # the workspace default project is a project too
+    assert server.state.upload_count == 1
+
+
+async def test_async_pinned_handle_still_reads_without_a_project(server) -> None:
+    async with AsyncComfy() as client:
+        handle = client.assets.from_bytes(b"x", filename="a.png")
+        wf = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"image": handle}}}
+        )
+        await client.submit(wf, project_id="p-a")
+        assert await handle.commit() == handle.id
+        assert (await handle.as_reference())["info"]["id"] == handle.id
+        assert (await handle.get_download_url()).url
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            await client.submit(wf, project_id="p-b")
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            await client.submit(wf)
+        await client.submit(wf, project_id="p-a")
+    assert server.state.upload_count == 1
+
+
 def test_same_project_reuses_the_committed_asset(server) -> None:
     with Comfy(project_id="p-a") as client:
         handle, wf = _one_handle_workflow(client)
