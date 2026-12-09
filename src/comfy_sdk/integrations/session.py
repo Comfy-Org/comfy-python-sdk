@@ -5,6 +5,11 @@ materializes a bound workflow (values written in, seeds drawn, files turned
 into lazy assets) and submits it through that client, so idempotency, 429
 backoff and asset upload stay exactly as the core client does them.
 
+Before running, :meth:`Session.preflight` checks the backend against the
+workflow (reachable, key accepted, nodes present, Partner Nodes used), and a
+session created with ``allow_spend=False`` refuses, before any request, a
+workflow whose Partner Nodes would spend Comfy Credits.
+
 What comes back is an :class:`IntegrationJob`: the core job plus the interface
 and values it ran with, so a result can be read by its interface name
 (``job.output("albedo")``) instead of by node id.
@@ -18,13 +23,28 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator, Mapping
 from typing import Any, Generic, TypeVar
 
+import httpx
+
 from ..client import COMFY_CLOUD_BASE_URL, AsyncComfy, Comfy
 from ..events import Event
 from ..jobs import AsyncJob, Job
 from ..models import AsyncModels, Models
 from ..outputs import AsyncOutput, Output
+from . import provenance as _provenance
+from ._catalog import NodeCatalog, is_loopback
 from .backends import Backend
+from .errors import SpendNotAllowed
 from .interface import WorkflowInterface
+from .preflight import (
+    CHARGING_KINDS,
+    Preflight,
+    _Conn,
+    afetch_catalog,
+    arun_preflight,
+    fetch_catalog,
+    partner_nodes_of,
+    run_preflight,
+)
 from .workflow import BoundWorkflow, Materialized
 
 _O = TypeVar("_O", Output, AsyncOutput)
@@ -44,6 +64,21 @@ def _target(backend: Backend) -> dict[str, Any]:
     return {"base_url": backend.base_url, "api_key": key}
 
 
+def _conn(backend: Backend | None, client: Comfy | AsyncComfy) -> _Conn:
+    """Where preflight requests go, and with which key."""
+    if backend is not None:
+        return _Conn(backend.name, backend.base_url, backend.kind, backend.resolve_key())
+    low = client._low
+    # A session built from a client has no profile: read the key the client's
+    # transport was prepared with (same distribution, so not a foreign private).
+    key = low._p.api_key
+    kind = "local" if is_loopback(low.base_url) else "cloud"
+    return _Conn(low.safe_base_url, low.base_url, kind, key)
+
+
+_UNCHECKED = "couldn't read the backend's node list to check for Partner Nodes"
+
+
 def _refuse_router_jobs(backend: Backend | None) -> None:
     if backend is not None and backend.kind == "router":
         raise ValueError(
@@ -57,6 +92,49 @@ class _Named(Generic[_O]):
 
     interface: WorkflowInterface
     _outputs: Any
+    _run: Materialized
+    _backend: tuple[str, str]
+    job: Any
+
+    def provenance(self, output_name: str | None = None) -> dict[str, Any]:
+        """A JSON-serializable record of what produced this job's results.
+
+        Keys: ``provenance_version``, ``job_id``, ``backend`` (``name`` and
+        ``kind``), ``graph_sha256`` (of the graph exactly as submitted),
+        ``inputs`` (by interface name, seeds resolved), ``sdk_version`` and
+        ``created_at`` (the job's creation time, ISO 8601). With
+        ``output_name``, also ``output_name`` and ``output`` (its node,
+        kind and role). Never carries a key, a token or file contents.
+        Raises ``KeyError`` for an output name the interface lacks.
+        """
+        output = None
+        if output_name is not None:
+            spec = self.interface.output(output_name)
+            output = {"name": spec.name, "node_id": spec.node_id, "kind": spec.kind}
+            if spec.role:
+                output["role"] = spec.role
+        try:
+            created_at = self.job.created_at
+        except (AttributeError, LookupError, TypeError):
+            created_at = None
+        graph = self._run.workflow.json
+        inputs = dict(self._run.inputs)
+        for field in self.interface.inputs:
+            if field.type != "File" or field.name not in inputs:
+                continue
+            # The graph holds the uploaded asset handle; record its id beside the path.
+            handle = graph.get(field.node_id, {}).get("inputs", {}).get(field.input)
+            if hasattr(handle, "file_path") and hasattr(handle, "id"):
+                inputs[field.name] = {"file_path": handle.file_path, "asset_id": handle.id}
+        return _provenance.build(
+            job_id=self.job.id,
+            backend_name=self._backend[0],
+            backend_kind=self._backend[1],
+            graph=graph,
+            inputs=inputs,
+            created_at=created_at,
+            output=output,
+        )
 
     def _all(self) -> list[_O]:
         outputs: list[_O] = self._outputs()
@@ -97,8 +175,16 @@ class IntegrationJob(_Named[Output]):
     does not repeat (events detail, metrics, logs).
     """
 
-    def __init__(self, job: Job, interface: WorkflowInterface, run: Materialized) -> None:
+    def __init__(
+        self,
+        job: Job,
+        interface: WorkflowInterface,
+        run: Materialized,
+        *,
+        backend: tuple[str, str] = ("unknown", "unknown"),
+    ) -> None:
         self.job = job
+        self._backend = backend
         self.interface = interface
         #: The values the graph was materialized with, seeds resolved.
         self.inputs: Mapping[str, Any] = dict(run.inputs)
@@ -146,8 +232,16 @@ class IntegrationJob(_Named[Output]):
 class AsyncIntegrationJob(_Named[AsyncOutput]):
     """Asynchronous :class:`IntegrationJob`."""
 
-    def __init__(self, job: AsyncJob, interface: WorkflowInterface, run: Materialized) -> None:
+    def __init__(
+        self,
+        job: AsyncJob,
+        interface: WorkflowInterface,
+        run: Materialized,
+        *,
+        backend: tuple[str, str] = ("unknown", "unknown"),
+    ) -> None:
         self.job = job
+        self._backend = backend
         self.interface = interface
         #: The values the graph was materialized with, seeds resolved.
         self.inputs: Mapping[str, Any] = dict(run.inputs)
@@ -200,6 +294,13 @@ class Session:
     (and closes it on :meth:`close` or when a ``with`` block ends), or pass an
     existing :class:`~comfy_sdk.Comfy` to reuse it. Two sessions on two
     backends live side by side in one process, each with its own key.
+
+    ``allow_spend=False`` makes the session refuse, before any request, any
+    run that would spend Comfy Credits: every run on Cloud, a deployment or
+    Router, and on a local backend a workflow with Partner Nodes. Host apps
+    can set it and ask the user before running on a session that allows
+    spend. The local check reads the backend's node list once per session;
+    when it can't be read, the run is refused rather than risked.
     """
 
     def __init__(
@@ -208,7 +309,12 @@ class Session:
         *,
         timeout: float | None = 30.0,
         client_info: str | None = None,
+        allow_spend: bool = True,
     ) -> None:
+        #: When ``False``, ``submit`` and ``run`` raise
+        #: :class:`SpendNotAllowed` for a workflow with Partner Nodes.
+        self.allow_spend = allow_spend
+        self._catalog: NodeCatalog | None = None
         #: The profile this session serves; ``None`` when built from a client.
         self.backend: Backend | None
         if isinstance(target, Backend):
@@ -221,6 +327,8 @@ class Session:
             self.backend = None
             self.client = target
             self._owns_client = False
+        self._conn = _conn(self.backend, self.client)
+        self._backend_id = (self._conn.label, self._conn.kind)
 
     @property
     def models(self) -> Models:
@@ -238,6 +346,36 @@ class Session:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def catalog(self, *, refresh: bool = False) -> NodeCatalog | None:
+        """The backend's node list, read once and kept; ``None`` if it can't be read."""
+        _refuse_router_jobs(self.backend)
+        if self._catalog is None or refresh:
+            self._catalog = fetch_catalog(self._conn) or self._catalog
+        return self._catalog
+
+    def preflight(self, workflow: BoundWorkflow, *, refresh: bool = False) -> Preflight:
+        """Check ``workflow`` against this backend without running anything.
+
+        Makes read-only requests: a key check, and the node list unless this
+        session already read it (``refresh=True`` reads it again).
+        """
+        _refuse_router_jobs(self.backend)
+        result, catalog = run_preflight(self._conn, workflow, None if refresh else self._catalog)
+        self._catalog = catalog or self._catalog
+        return result
+
+    def _check_spend(self, workflow: BoundWorkflow) -> None:
+        if self.allow_spend:
+            return
+        if self._conn.kind in CHARGING_KINDS:
+            raise SpendNotAllowed(reason=f"runs on {self._conn.label} spend Comfy Credits")
+        catalog = self.catalog()
+        if catalog is None:
+            raise SpendNotAllowed(reason=_UNCHECKED)
+        partners = partner_nodes_of(workflow, catalog)
+        if partners:
+            raise SpendNotAllowed(partners)
+
     def submit(
         self,
         workflow: BoundWorkflow,
@@ -251,11 +389,12 @@ class Session:
         The arguments mean what they mean on :meth:`Comfy.submit`.
         """
         _refuse_router_jobs(self.backend)
+        self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = self.client.submit(
             run.workflow, api_key=api_key, idempotency_key=idempotency_key, metadata=metadata
         )
-        return IntegrationJob(job, workflow.interface, run)
+        return IntegrationJob(job, workflow.interface, run, backend=self._backend_id)
 
     def run(
         self,
@@ -266,9 +405,10 @@ class Session:
     ) -> IntegrationJob:
         """Submit, then wait for the job to succeed. Raises ``JobFailed`` otherwise."""
         _refuse_router_jobs(self.backend)
+        self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = self.client.run(run.workflow, api_key=api_key, timeout=timeout)
-        return IntegrationJob(job, workflow.interface, run)
+        return IntegrationJob(job, workflow.interface, run, backend=self._backend_id)
 
     def __repr__(self) -> str:
         return f"Session(backend={self.backend!r}, client={self.client!r})"
@@ -283,7 +423,12 @@ class AsyncSession:
         *,
         timeout: float | None = 30.0,
         client_info: str | None = None,
+        allow_spend: bool = True,
     ) -> None:
+        #: When ``False``, ``submit`` and ``run`` raise
+        #: :class:`SpendNotAllowed` for a workflow with Partner Nodes.
+        self.allow_spend = allow_spend
+        self._catalog: NodeCatalog | None = None
         #: The profile this session serves; ``None`` when built from a client.
         self.backend: Backend | None
         if isinstance(target, Backend):
@@ -296,6 +441,8 @@ class AsyncSession:
             self.backend = None
             self.client = target
             self._owns_client = False
+        self._conn = _conn(self.backend, self.client)
+        self._backend_id = (self._conn.label, self._conn.kind)
 
     @property
     def models(self) -> AsyncModels:
@@ -313,6 +460,36 @@ class AsyncSession:
     async def __aexit__(self, *exc: object) -> None:
         await self.aclose()
 
+    async def catalog(self, *, refresh: bool = False) -> NodeCatalog | None:
+        """The backend's node list, read once and kept; ``None`` if it can't be read."""
+        _refuse_router_jobs(self.backend)
+        if self._catalog is None or refresh:
+            async with httpx.AsyncClient() as http:
+                found = await afetch_catalog(self._conn, http)
+            self._catalog = found or self._catalog
+        return self._catalog
+
+    async def preflight(self, workflow: BoundWorkflow, *, refresh: bool = False) -> Preflight:
+        """Check ``workflow`` against this backend without running anything."""
+        _refuse_router_jobs(self.backend)
+        result, catalog = await arun_preflight(
+            self._conn, workflow, None if refresh else self._catalog
+        )
+        self._catalog = catalog or self._catalog
+        return result
+
+    async def _check_spend(self, workflow: BoundWorkflow) -> None:
+        if self.allow_spend:
+            return
+        if self._conn.kind in CHARGING_KINDS:
+            raise SpendNotAllowed(reason=f"runs on {self._conn.label} spend Comfy Credits")
+        catalog = await self.catalog()
+        if catalog is None:
+            raise SpendNotAllowed(reason=_UNCHECKED)
+        partners = partner_nodes_of(workflow, catalog)
+        if partners:
+            raise SpendNotAllowed(partners)
+
     async def submit(
         self,
         workflow: BoundWorkflow,
@@ -323,11 +500,12 @@ class AsyncSession:
     ) -> AsyncIntegrationJob:
         """Materialize ``workflow`` and submit it; returns at once."""
         _refuse_router_jobs(self.backend)
+        await self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = await self.client.submit(
             run.workflow, api_key=api_key, idempotency_key=idempotency_key, metadata=metadata
         )
-        return AsyncIntegrationJob(job, workflow.interface, run)
+        return AsyncIntegrationJob(job, workflow.interface, run, backend=self._backend_id)
 
     async def run(
         self,
@@ -338,9 +516,10 @@ class AsyncSession:
     ) -> AsyncIntegrationJob:
         """Submit, then wait for the job to succeed. Raises ``JobFailed`` otherwise."""
         _refuse_router_jobs(self.backend)
+        await self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = await self.client.run(run.workflow, api_key=api_key, timeout=timeout)
-        return AsyncIntegrationJob(job, workflow.interface, run)
+        return AsyncIntegrationJob(job, workflow.interface, run, backend=self._backend_id)
 
     def __repr__(self) -> str:
         return f"AsyncSession(backend={self.backend!r}, client={self.client!r})"

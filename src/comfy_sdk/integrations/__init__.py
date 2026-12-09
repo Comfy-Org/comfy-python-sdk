@@ -16,20 +16,27 @@ The layer wraps the core client rather than extending it. Today it provides:
   as named profiles, loadable from host preferences.
 * :func:`discover_local` / :func:`start_proxy`: find a local ComfyUI and put
   comfy-api-proxy in front of it (the proxy needs the ``local`` extra).
+* :meth:`Session.preflight` and ``allow_spend=False``: check a workflow
+  against a backend, and refuse Partner Node spend, before any job exists.
+* :class:`HostBridge`: run calls off a host app's main thread and get results
+  back on it.
 * :class:`Session` / :class:`AsyncSession`: run a bound workflow on a backend
   and read its results by name from an :class:`IntegrationJob`.
 """
 
 from __future__ import annotations
 
+from ._catalog import NodeCatalog
 from .backends import BACKEND_KINDS, DEFAULT_PROXY_URL, Backend, Backends
 from .errors import (
     InvalidInputValue,
     InvalidInterface,
     ProxyError,
     ProxyNotInstalled,
+    SpendNotAllowed,
     UnknownInput,
 )
+from .host import HostBridge, Task
 from .interface import (
     INPUT_TYPES,
     OUTPUT_KINDS,
@@ -39,6 +46,7 @@ from .interface import (
     WorkflowInterface,
 )
 from .local import LocalInstall, ProxyProcess, discover_local, start_proxy
+from .preflight import Preflight
 from .session import AsyncIntegrationJob, AsyncSession, IntegrationJob, Session
 from .workflow import SEED_LIMIT, BoundWorkflow, Materialized
 
@@ -51,6 +59,7 @@ __all__ = [
     "AsyncIntegrationJob",
     "AsyncSession",
     "BoundWorkflow",
+    "HostBridge",
     "INPUT_TYPES",
     "OUTPUT_KINDS",
     "IntegrationJob",
@@ -60,11 +69,15 @@ __all__ = [
     "InvalidInterface",
     "LocalInstall",
     "Materialized",
+    "NodeCatalog",
+    "Preflight",
     "Preset",
     "ProxyError",
     "ProxyNotInstalled",
     "ProxyProcess",
     "Session",
+    "SpendNotAllowed",
+    "Task",
     "UnknownInput",
     "WorkflowInterface",
     "discover_local",

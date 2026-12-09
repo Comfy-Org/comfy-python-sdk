@@ -66,10 +66,32 @@ class ProxyNotInstalled(ProxyError):
         )
 
 
+class SpendNotAllowed(ComfyError):
+    """A run would spend Comfy Credits on a session with ``allow_spend=False``.
+
+    Raised before any request that could charge. ``partner_nodes`` names the
+    Partner Nodes that would charge; it is empty when the session couldn't
+    read the backend's node list to check, and then ``reason`` says so.
+    """
+
+    def __init__(self, partner_nodes: tuple[str, ...] = (), *, reason: str | None = None) -> None:
+        if reason is None:
+            reason = "this workflow uses Partner Nodes, which spend Comfy Credits: " + ", ".join(
+                partner_nodes
+            )
+        super().__init__(
+            f"{reason}; create the session with allow_spend=True to run it",
+            code="spend_not_allowed",
+        )
+        self.partner_nodes = partner_nodes
+        self.reason = reason
+
+
 __all__ = [
     "InvalidInputValue",
     "InvalidInterface",
     "ProxyError",
     "ProxyNotInstalled",
+    "SpendNotAllowed",
     "UnknownInput",
 ]
