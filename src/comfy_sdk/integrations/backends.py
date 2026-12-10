@@ -15,6 +15,9 @@ Key rules match the core client's:
 * A key goes only to its own backend's origin. Each backend gets its own
   client, and each client attaches its key only to the origins it targets.
 
+A Cloud or deployment profile may name a ``project_id`` (Projects, preview):
+every job and upload in a session on it then lands in that project.
+
 A profile never renders its key: ``repr`` reports only whether one is set.
 """
 
@@ -26,6 +29,8 @@ from dataclasses import dataclass, field, replace
 from os import PathLike
 from typing import Any
 
+from comfy_low.transport import validate_project_id
+
 from ..client import (
     API_KEY_ENV_VAR,
     COMFY_CLOUD_BASE_URL,
@@ -33,6 +38,9 @@ from ..client import (
     _check_url,
 )
 from ..exceptions import MissingApiKey
+
+#: The backend kinds whose jobs and uploads can be placed in a project.
+PROJECT_KINDS = ("cloud", "deployment")
 
 #: The backend kinds a profile may name.
 BACKEND_KINDS = ("local", "cloud", "deployment", "router")
@@ -55,6 +63,9 @@ class Backend:
     base_url: str
     api_key_env: str | None = API_KEY_ENV_VAR
     api_key: str | None = field(default=None, repr=False, compare=False)
+    #: The project (preview) this backend's jobs and uploads go into; Cloud
+    #: and deployments only. ``None`` or ``""`` means the workspace default.
+    project_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in BACKEND_KINDS:
@@ -62,6 +73,15 @@ class Backend:
         if not self.name:
             raise ValueError("a backend needs a name")
         _check_url(self.base_url, f"backend {self.name!r} base_url")
+        if not self.project_id:
+            object.__setattr__(self, "project_id", None)
+        elif self.kind not in PROJECT_KINDS:
+            raise ValueError(
+                f"backend {self.name!r} ({self.kind}) can't take a project_id: "
+                "only cloud and deployment backends run jobs in a project"
+            )
+        else:
+            validate_project_id(self.project_id)
 
     # -- factories --------------------------------------------------------
 
@@ -88,14 +108,20 @@ class Backend:
         api_key: str | None = None,
         api_key_env: str = API_KEY_ENV_VAR,
         name: str = "cloud",
+        project_id: str | None = None,
     ) -> Backend:
-        """Comfy Cloud. The key comes from ``api_key``, else ``api_key_env``."""
+        """Comfy Cloud. The key comes from ``api_key``, else ``api_key_env``.
+
+        ``project_id`` (preview; workspaces with Projects enabled) places every
+        job and upload of a session on this backend in that project.
+        """
         return cls(
             name=name,
             kind="cloud",
             base_url=COMFY_CLOUD_BASE_URL,
             api_key_env=api_key_env,
             api_key=api_key,
+            project_id=project_id,
         )
 
     @classmethod
@@ -106,11 +132,16 @@ class Backend:
         api_key: str | None = None,
         api_key_env: str = API_KEY_ENV_VAR,
         name: str = "deployment",
+        project_id: str | None = None,
     ) -> Backend:
-        """A serverless or self-hosted deployment at ``base_url``. Needs a key."""
+        """A serverless or self-hosted deployment at ``base_url``. Needs a key.
+
+        ``project_id`` places every job and upload in that project, as on
+        :meth:`cloud`.
+        """
         return cls(
             name=name, kind="deployment", base_url=base_url, api_key_env=api_key_env,
-            api_key=api_key,
+            api_key=api_key, project_id=project_id,
         )  # fmt: skip
 
     @classmethod
@@ -166,6 +197,10 @@ class Backend:
         """A copy of this profile using ``api_key`` (from host preferences)."""
         return replace(self, api_key=api_key)
 
+    def with_project(self, project_id: str | None) -> Backend:
+        """A copy of this profile placing its jobs in ``project_id`` (``None``: the default)."""
+        return replace(self, project_id=project_id)
+
     # -- serialization ----------------------------------------------------
 
     def to_dict(self) -> dict[str, Any]:
@@ -173,13 +208,17 @@ class Backend:
         data: dict[str, Any] = {"kind": self.kind, "base_url": self.base_url}
         if self.api_key_env and self.kind != "local":
             data["api_key_env"] = self.api_key_env
+        if self.project_id:
+            data["project_id"] = self.project_id
         return data
 
     @classmethod
     def from_dict(cls, name: str, data: Mapping[str, Any]) -> Backend:
         """Build a profile from ``{"kind": ..., "base_url": ..., "api_key_env": ...}``.
 
-        ``base_url`` may be left out for ``cloud`` and ``router``. Keys are
+        ``base_url`` may be left out for ``cloud`` and ``router``.
+        ``project_id`` is read for ``cloud`` and ``deployment`` and refused
+        for the others. Keys are
         never read from this data: keep them in host preferences or the
         environment, and add one with :meth:`with_key`.
         """
@@ -191,12 +230,20 @@ class Backend:
         kind = data.get("kind")
         base_url = data.get("base_url")
         env = data.get("api_key_env", API_KEY_ENV_VAR)
+        project = data.get("project_id")
+        if project is not None and not isinstance(project, str):
+            raise ValueError(f"backend {name!r}: project_id must be a string")
+        if project and kind not in PROJECT_KINDS:
+            raise ValueError(
+                f"backend {name!r} ({kind}) can't take a project_id: "
+                "only cloud and deployment backends run jobs in a project"
+            )
         if kind == "local":
             return cls.local(base_url or DEFAULT_PROXY_URL, name=name)
         if kind == "cloud":
             return cls(
                 name=name, kind="cloud", base_url=base_url or COMFY_CLOUD_BASE_URL,
-                api_key_env=env,
+                api_key_env=env, project_id=project,
             )  # fmt: skip
         if kind == "router":
             return cls.router(
@@ -205,7 +252,7 @@ class Backend:
         if kind == "deployment":
             if not base_url:
                 raise ValueError(f"backend {name!r}: a deployment needs base_url")
-            return cls.deployment(base_url, api_key_env=env, name=name)
+            return cls.deployment(base_url, api_key_env=env, name=name, project_id=project)
         raise ValueError(
             f"backend {name!r}: kind {kind!r} is not one of {', '.join(BACKEND_KINDS)}"
         )
@@ -213,7 +260,8 @@ class Backend:
     def __repr__(self) -> str:
         return (
             f"Backend(name={self.name!r}, kind={self.kind!r}, base_url={self.base_url!r}, "
-            f"key_set={self.api_key is not None})"
+            f"key_set={self.api_key is not None}"
+            + (f", project_id={self.project_id!r})" if self.project_id else ")")
         )
 
 

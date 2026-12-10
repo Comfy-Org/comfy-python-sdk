@@ -55,6 +55,7 @@ def build(
     backend_name: str,
     backend_kind: str,
     graph: Mapping[str, Any],
+    project_id: str | None = None,
     inputs: Mapping[str, Any],
     created_at: datetime | None,
     output: Mapping[str, Any] | None = None,
@@ -71,6 +72,8 @@ def build(
         "sdk_version": __version__,
         "created_at": stamp.isoformat(),
     }
+    if project_id:
+        record["backend"]["project_id"] = project_id
     if output is not None:
         record["output_name"] = output["name"]
         record["output"] = _json_safe(dict(output))

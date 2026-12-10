@@ -61,7 +61,7 @@ def _target(backend: Backend) -> dict[str, Any]:
             "api_key": key,
             "router_base_url": backend.base_url,
         }
-    return {"base_url": backend.base_url, "api_key": key}
+    return {"base_url": backend.base_url, "api_key": key, "project_id": backend.project_id}
 
 
 def _conn(backend: Backend | None, client: Comfy | AsyncComfy) -> _Conn:
@@ -94,13 +94,15 @@ class _Named(Generic[_O]):
     _outputs: Any
     _run: Materialized
     _backend: tuple[str, str]
+    project_id: str | None
     job: Any
 
     def provenance(self, output_name: str | None = None) -> dict[str, Any]:
         """A JSON-serializable record of what produced this job's results.
 
         Keys: ``provenance_version``, ``job_id``, ``backend`` (``name`` and
-        ``kind``), ``graph_sha256`` (of the graph exactly as submitted),
+        ``kind``, plus ``project_id`` when the job ran in a project),
+        ``graph_sha256`` (of the graph exactly as submitted),
         ``inputs`` (by interface name, seeds resolved), ``sdk_version`` and
         ``created_at`` (the job's creation time, ISO 8601). With
         ``output_name``, also ``output_name`` and ``output`` (its node,
@@ -130,6 +132,7 @@ class _Named(Generic[_O]):
             job_id=self.job.id,
             backend_name=self._backend[0],
             backend_kind=self._backend[1],
+            project_id=self.project_id,
             graph=graph,
             inputs=inputs,
             created_at=created_at,
@@ -182,9 +185,12 @@ class IntegrationJob(_Named[Output]):
         run: Materialized,
         *,
         backend: tuple[str, str] = ("unknown", "unknown"),
+        project_id: str | None = None,
     ) -> None:
         self.job = job
         self._backend = backend
+        #: The project (preview) the job ran in; ``None`` for the workspace default.
+        self.project_id = project_id
         self.interface = interface
         #: The values the graph was materialized with, seeds resolved.
         self.inputs: Mapping[str, Any] = dict(run.inputs)
@@ -239,9 +245,12 @@ class AsyncIntegrationJob(_Named[AsyncOutput]):
         run: Materialized,
         *,
         backend: tuple[str, str] = ("unknown", "unknown"),
+        project_id: str | None = None,
     ) -> None:
         self.job = job
         self._backend = backend
+        #: The project (preview) the job ran in; ``None`` for the workspace default.
+        self.project_id = project_id
         self.interface = interface
         #: The values the graph was materialized with, seeds resolved.
         self.inputs: Mapping[str, Any] = dict(run.inputs)
@@ -331,6 +340,14 @@ class Session:
         self._backend_id = (self._conn.label, self._conn.kind)
 
     @property
+    def project_id(self) -> str | None:
+        """The project (preview) this session's jobs go into; ``None``: the workspace default."""
+        return self.client._low.project_id
+
+    def _project(self, per_call: str | None) -> str | None:
+        return per_call or self.client._low.project_id
+
+    @property
     def models(self) -> Models:
         """``client.models``: single Router model calls on this session's key."""
         return self.client.models
@@ -383,18 +400,28 @@ class Session:
         api_key: str | None = None,
         idempotency_key: str | None = None,
         metadata: Mapping[str, str] | None = None,
+        project_id: str | None = None,
     ) -> IntegrationJob:
         """Materialize ``workflow`` and submit it; returns at once.
 
         The arguments mean what they mean on :meth:`Comfy.submit`.
+        ``project_id`` overrides the backend's project for this job; its
+        uploads follow the job into the same project.
         """
         _refuse_router_jobs(self.backend)
         self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = self.client.submit(
-            run.workflow, api_key=api_key, idempotency_key=idempotency_key, metadata=metadata
+            run.workflow,
+            api_key=api_key,
+            idempotency_key=idempotency_key,
+            metadata=metadata,
+            project_id=project_id,
         )
-        return IntegrationJob(job, workflow.interface, run, backend=self._backend_id)
+        return IntegrationJob(
+            job, workflow.interface, run, backend=self._backend_id,
+            project_id=self._project(project_id),
+        )  # fmt: skip
 
     def run(
         self,
@@ -402,13 +429,17 @@ class Session:
         *,
         api_key: str | None = None,
         timeout: float | None = None,
+        project_id: str | None = None,
     ) -> IntegrationJob:
         """Submit, then wait for the job to succeed. Raises ``JobFailed`` otherwise."""
         _refuse_router_jobs(self.backend)
         self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
-        job = self.client.run(run.workflow, api_key=api_key, timeout=timeout)
-        return IntegrationJob(job, workflow.interface, run, backend=self._backend_id)
+        job = self.client.run(run.workflow, api_key=api_key, timeout=timeout, project_id=project_id)
+        return IntegrationJob(
+            job, workflow.interface, run, backend=self._backend_id,
+            project_id=self._project(project_id),
+        )  # fmt: skip
 
     def __repr__(self) -> str:
         return f"Session(backend={self.backend!r}, client={self.client!r})"
@@ -443,6 +474,14 @@ class AsyncSession:
             self._owns_client = False
         self._conn = _conn(self.backend, self.client)
         self._backend_id = (self._conn.label, self._conn.kind)
+
+    @property
+    def project_id(self) -> str | None:
+        """The project (preview) this session's jobs go into; ``None``: the workspace default."""
+        return self.client._low.project_id
+
+    def _project(self, per_call: str | None) -> str | None:
+        return per_call or self.client._low.project_id
 
     @property
     def models(self) -> AsyncModels:
@@ -497,15 +536,23 @@ class AsyncSession:
         api_key: str | None = None,
         idempotency_key: str | None = None,
         metadata: Mapping[str, str] | None = None,
+        project_id: str | None = None,
     ) -> AsyncIntegrationJob:
         """Materialize ``workflow`` and submit it; returns at once."""
         _refuse_router_jobs(self.backend)
         await self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = await self.client.submit(
-            run.workflow, api_key=api_key, idempotency_key=idempotency_key, metadata=metadata
+            run.workflow,
+            api_key=api_key,
+            idempotency_key=idempotency_key,
+            metadata=metadata,
+            project_id=project_id,
         )
-        return AsyncIntegrationJob(job, workflow.interface, run, backend=self._backend_id)
+        return AsyncIntegrationJob(
+            job, workflow.interface, run, backend=self._backend_id,
+            project_id=self._project(project_id),
+        )  # fmt: skip
 
     async def run(
         self,
@@ -513,13 +560,19 @@ class AsyncSession:
         *,
         api_key: str | None = None,
         timeout: float | None = None,
+        project_id: str | None = None,
     ) -> AsyncIntegrationJob:
         """Submit, then wait for the job to succeed. Raises ``JobFailed`` otherwise."""
         _refuse_router_jobs(self.backend)
         await self._check_spend(workflow)
         run = workflow.materialize(file_factory=self.client.assets.from_file)
-        job = await self.client.run(run.workflow, api_key=api_key, timeout=timeout)
-        return AsyncIntegrationJob(job, workflow.interface, run, backend=self._backend_id)
+        job = await self.client.run(
+            run.workflow, api_key=api_key, timeout=timeout, project_id=project_id
+        )
+        return AsyncIntegrationJob(
+            job, workflow.interface, run, backend=self._backend_id,
+            project_id=self._project(project_id),
+        )  # fmt: skip
 
     def __repr__(self) -> str:
         return f"AsyncSession(backend={self.backend!r}, client={self.client!r})"
