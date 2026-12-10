@@ -45,6 +45,8 @@ pip install -e ".[dev]"
 
 Install the optional `pil` extra with `pip install -e ".[pil]"` to use `Preview.to_pil()` for decoding an in-progress output preview to a `PIL.Image`.
 
+Install the optional `realtime` extra with `pip install 'comfy-sdk[realtime]'` to use `client.realtime.connect` (it adds `websockets`; see [Realtime sessions](#realtime-sessions)).
+
 ### For local
 
 The SDK works against a ComfyUI instance with **Comfy API v2**. Comfy Cloud and serverless instances deployed from our developer platform already use Comfy API v2. For local or self-hosted instances, **Comfy API v2** can be setup using the [comfy-api-proxy](https://github.com/Comfy-Org/comfy-api-proxy).
@@ -294,6 +296,11 @@ for event in job.events():          # SSE; live, auto-reconnecting (no replay)
 result = job.result()               # raises JobFailed with node details on failure
 ```
 
+A terminal `StatusChange` other than `succeeded` carries the job's `error` when
+the job has one: the stream frame itself holds only the status, so `events()`
+reads the job once and fills `error` from that read (left `None` if the read
+fails, or if the job has no error, as a canceled one usually has none).
+
 `job.events()` reconnects automatically if the stream drops, but never
 replays a frame you've already seen (the stream carries no cursor). That's
 why polling stays authoritative: `job.wait()` / `job.result()` (and
@@ -303,6 +310,36 @@ live UI feedback, and `wait()`/`result()`/`run()` for the definitive answer.
 `job.status` is the current status string; `job.outputs` is the full list of
 output handles regardless of which node produced them (`job.get_outputs(node_id)`
 filters to one node, as in the quickstart above).
+
+The rest of the job's state reads the same way, off whatever the handle last
+fetched — the properties themselves never re-fetch; `refresh()`, `wait()`,
+`result()` and `cancel()` replace it. `events()` replaces it only some of the
+time: it refreshes when the stream ends early and when the stream reports a
+terminal status other than `succeeded`, but a stream that reports `succeeded`
+returns without a refresh, so a handle submitted while queued can still read
+`queued` with unset timestamps afterwards. Call `refresh()`, `wait()` or
+`result()` after a successful stream for the authoritative state:
+
+```python
+job.created_at, job.expires_at   # timezone-aware datetimes
+job.started_at, job.completed_at # datetime, or None until the server sets one
+job.completed_at - job.started_at  # how long it ran (a timedelta), once both are set
+job.queue_position               # int, or None
+job.progress                     # the latest Progress snapshot (the type events() yields), or None
+job.metrics                      # {"queue_ms": 9000, "execution_ms": 42000}, or None
+job.urls                         # a copy of the job's follow-up links
+```
+
+`job.progress` can be `None` on a running job — a server need not report
+progress on a poll — so use `events()` for live progress.
+
+A stream the server *ends* is different from one that drops: when the server
+stops streaming for a reason other than the job finishing, it sends a terminal
+`error` event, and `events()` raises it rather than reconnecting —
+`Unauthorized` (with `code == "credential_expired"`) when the credential
+expired mid-stream, `Forbidden` when access was withdrawn, `NotFound` when the
+job is gone. An `error` event carrying any other code is treated like a dropped
+stream: `events()` polls the job and reconnects.
 
 ## Getting a job's workflow back
 
@@ -324,6 +361,154 @@ assume one. It depends on how the job was submitted, not on anything a caller
 controls — jobs submitted through this SDK always get `"api"` today, since v2
 submission has no version-pinning fields yet. (`AsyncJob.get_workflow()`
 mirrors this with `await`.)
+
+## Labelling jobs with metadata
+
+Pass `metadata` to `submit()` to store string labels on a job, then find those
+jobs again with `list_jobs()`:
+
+```python
+job = client.submit(wf, metadata={"client": "acme", "batch": "2026-10-05"})
+job.metadata                     # {"client": "acme", "batch": "2026-10-05"}
+
+for summary in client.list_jobs(metadata={"client": "acme"}):
+    print(summary.id, summary.status, summary.metadata)
+```
+
+Labels work on jobs sent to a deployment: point the client at the deployment's
+address with `COMFY_BASE_URL`. There, `list_jobs()` lists that deployment's
+jobs. To list every job in your workspace, across its deployments, set
+`COMFY_BASE_URL` to the workspace address, `https://platformapi.comfy.org`; that
+address serves the job list only, so submit through the deployment's address.
+Elsewhere:
+
+- **A deployment whose gateway predates job labels** accepts `metadata` on
+  `submit()` but does not keep it, and ignores the `list_jobs()` filters, so a
+  filtered `list_jobs()` yields nothing there (the SDK's own filter check, below,
+  drops every job).
+- **Comfy Cloud** refuses labels for now: `submit()` raises a `ComfyError` whose
+  `code` is `"metadata_not_supported"`, and `list_jobs()` raises a `ComfyError`
+  whose `code` is `"not_implemented"` (HTTP 501).
+- **The public demo deployment**, which takes no credential, keeps no labels: a
+  labelled `submit()` raises a `ComfyError` whose `code` is
+  `"metadata_not_supported"` (HTTP 422), and `list_jobs()` raises a `ComfyError`
+  whose `code` is `"public_deployment_no_list"` (HTTP 403, not `Forbidden`).
+- **A self-hosted `comfy-api-proxy`** does not keep labels. Its own job
+  `metadata` is a single string, so it refuses a label map on `submit()` with a
+  `ComfyError` whose `code` is `"invalid_request"`. The SDK reads the proxy's
+  string `metadata` as no labels (`{}`), so a filtered `list_jobs()` yields
+  nothing there, and an unfiltered one yields the proxy's newest jobs (50 by
+  default, up to 100 with `limit`), each with `metadata` `{}`, and stops there
+  since the proxy sends one page and no next cursor. A `limit` over 100 is
+  refused with HTTP 400, a `ComfyError` whose `code` is `"invalid_request"`. Its list items carry `created_at` rather than `create_time`, so
+  `create_time` reads as `None` there (the raw value stays in `data`).
+
+Labels are fixed when the job is submitted. `job.metadata` is an empty dict for a
+job with none. A `metadata` that is not a map of strings reads as `{}`, and a
+value that is not a string is dropped, rather than raising.
+
+`list_jobs()` returns the newest jobs first and keeps only the ones whose labels
+include every key you pass, with exactly that value. It fetches page after page
+until there are no more; on a host that pages, `limit=` sets the page size, not
+a cap on the total (the self-hosted proxy above sends a single page).
+Each item is a `JobSummary` (`id`, `status`, `create_time`, `update_time`,
+`deployment_id`, `metadata`, and `data`, the item as the server sent it); call
+`client.jobs.get(summary.id)` for the full job and its outputs. On `AsyncComfy`, iterate with
+`async for summary in client.list_jobs(...)`. A page answered 429 with
+`Retry-After` is fetched again after that wait (at least one second), the same
+way `submit()` retries.
+
+`list_jobs()` also checks the filters itself: an item whose labels do not include
+every pair you passed is skipped, even if the server sent it. Keys and values are
+compared as the text the query sends, so `metadata={"run": 7}` matches the label
+`"7"`.
+So on a host that ignores the filters, a filtered `list_jobs()` yields only real
+matches. On such a host that pages (a gateway without label support, for
+example), one step of the iteration can read several pages, or every page,
+before it yields or ends.
+
+The server sets the limits on labels and filters, and the SDK does not check
+them first. A map it refuses raises `ComfyError` with `code ==
+"metadata_invalid"` (HTTP 422) and the server's message: it names the key when
+one key or value breaks a rule (a key is 1 to 40 characters from
+`A-Z a-z 0-9 _ - .`; a value is a string of at most 256 bytes in UTF-8 with no
+control or bidirectional formatting characters: U+0000 to U+001F, tab and newline
+included, U+007F to U+009F, and the bidirectional embeddings, overrides and
+isolates U+202A to U+202E and U+2066 to U+2069), and gives the count when there
+are more than 16 pairs. A filter it refuses (more than 3 of them, for example, or a
+value holding one of those characters) raises
+`ComfyError` with `code == "invalid_metadata_filter"`, and a page cursor it did
+not issue raises `ComfyError` with `code == "invalid_cursor"`. A job's
+`deployment_id` names the deployment copy that ran it, so after a deployment
+update it can differ from the deployment's current id.
+
+## Projects (preview)
+
+> **Preview:** available to workspaces with Projects enabled. Elsewhere the
+> `client.projects` calls raise `Forbidden` with `code == "projects_not_available"`
+> and a message that starts with "Projects is not enabled for this workspace".
+
+A project scopes where jobs run and where uploaded assets live. Pick one for the
+whole client, or per call:
+
+```python
+from comfy_sdk import Comfy
+
+client = Comfy(project_id="p-...")                  # default for this client
+
+wf = client.workflows.from_file("workflow_api.json")
+photo = client.assets.from_file("photo.png")       # uploaded into the job's project
+wf.set_input("10", "image", photo)
+
+job = client.run(wf, project_id="p-render")         # this job only
+```
+
+- A per-call `project_id` wins over the client default. `None` or an empty
+  string (`""`) counts as unset, so the call falls back to the client default,
+  and with no default to the workspace's default project.
+- An asset handle's own `project_id` must match the job's project (the
+  `submit`/`run` project, else the client default): a job reads only assets in
+  its own project, so a mismatch raises `ValueError` (`asset_project_mismatch`)
+  before any request, for every handle in the workflow before any is uploaded.
+  The SDK does not know the workspace default project's id, so a handle with
+  its own `project_id` is refused when the job names no project; name the
+  project on the `submit`/`run` (or the client) too. A handle without its own
+  project uses the job's. A handle belongs to the project it was
+  committed into, or first tried to upload into: using it in a different
+  project raises `ValueError` (`asset_project_mismatch`) without uploading, so
+  create a new handle for each project.
+- The SDK sends the project as the `X-Comfy-Project-ID` header on job
+  submission and on asset uploads and lookups only. It is not sent on other
+  requests (downloads included) or to Comfy Router. A redirect the API answers
+  one of those calls with is followed with the header, as with the request body
+  and `Idempotency-Key`.
+- List, tag and clear calls are not project-scoped; they see the default
+  project. Reads by id find a job or asset wherever it was created.
+- A project id must be 1 to 128 visible ASCII characters. Anything else raises
+  `ValueError` before a request is made, as does `.` or `..` as a project or
+  user id in a `client.projects` call.
+
+Manage projects and their members through `client.projects` (`AsyncComfy` has
+the same methods, awaited):
+
+```python
+listing = client.projects.list()                    # ProjectList: .projects, .quota
+project = client.projects.create("Spring campaign", description="Hero shots")
+project = client.projects.get(project.id)
+
+members = client.projects.list_members(project.id)  # ProjectMemberList: .members
+client.projects.set_member(project.id, "user-id", "editor")  # add, or change role
+client.projects.remove_member(project.id, "user-id")
+```
+
+`Project` and `ProjectMember` type `id`, `name`, `description`, `user_id` and
+`role`, and keep any other field the server sends on `model_extra`. Roles are
+plain strings (`"viewer"`, `"editor"`, `"project_admin"`). Refusals map to the
+usual exceptions with the wire `code` kept: `Forbidden` for
+`projects_not_available`, `permission_denied` and `project_frozen`; `NotFound`
+for a project that is missing or not visible to you; `ComfyError` for
+`project_name_taken`, `project_limit_reached`, `not_workspace_member` and
+`project_id_invalid`.
 
 ## Downloading outputs
 
@@ -403,7 +588,9 @@ two variables.
 `base_url` and `timeout` are a read-only view of that configuration; model
 operations are added to this namespace as they land. There are two ways to run
 a model on it — `run`, which waits, and `submit`, which queues — and they send
-the same request.
+the same request. Two more read-only calls tell you what to run before you run
+it: `list`, the model catalog, and `schema`, one model's input and output
+schemas.
 
 ### `models.run` — one call, one result
 
@@ -432,9 +619,14 @@ Three things follow from that, and they are the whole contract of this method:
 
 `run` returns when the generation is **complete**. There is no submit step and
 nothing to poll: where the platform has to submit-and-poll an upstream
-provider, that happens server side inside this one call. The value you get back
-is the provider's own payload — decoded JSON, handed over as-is, with no
-wrapper class between you and the fields the provider documented.
+provider, that happens server side inside this one call (or, if you opt in with
+`respond_async=True` below, client side inside it — still one call). The value you get back
+is the provider's own payload, handed over as-is. For a model that answers
+JSON — most of them — that is a `dict` with no wrapper class between you and
+what the provider produced. For a model whose partner answers a generation
+directly as bytes, it is a `BinaryResult` carrying those bytes unchanged
+alongside the `content_type` and `request_id` that came with them; see "Two
+result shapes" below.
 
 The awaitable form is the **async client**, not a differently-named method:
 
@@ -445,6 +637,172 @@ async with AsyncComfy(api_key="comfyui-...") as client:
 
 There is no `run_async()`, and there will not be one — one operation, one name,
 and `await` is what makes it asynchronous.
+
+#### Long runs without a held connection: `respond_async=True`
+
+```python
+result = client.models.run("bfl/flux-2-pro", {"prompt": "a cat"}, respond_async=True)
+```
+
+Same call, same result — but it sends `Prefer: respond-async`, which lets Router
+hand a slow run to its queue and answer `202` with a handle instead of holding
+the HTTP connection open until the model finishes. When Router does that (it
+answers with `Preference-Applied: respond-async`), `run` polls the handle — the
+same status and result reads `models.submit`'s handle makes, which are not
+billed — and returns exactly what it would have returned for a `200`. When it
+does not (the model is not one Router hands off, or the deployment has the
+handoff switched off) the answer is the ordinary `200`, returned as always, so
+the flag is safe to pass for any model. `run_detailed` and the async client
+take the same keyword.
+
+It is off by default: without it no `Prefer` header is sent and nothing changes.
+On the handed-off path `timeout` bounds the run request and each status and
+result read (an `httpx.Timeout` keeps its limits on every one, and `None` means
+no limit on any of them, whatever the client's own timeout is), not the wait,
+which lasts until the queue says the run is done — use `models.subscribe` if
+you want a client-side bound on the whole wait. The `Idempotency-Key` is sent either way,
+and a resend under the same key — with or without the flag — collects the
+generation the first request started rather than starting another; a resend
+*without* the flag that is answered with the handoff is followed only for what
+is left of a numeric `timeout` counted from the start of the call, then raises
+`TimeoutError` without cancelling the run — stamped with the `idempotency_key`,
+`request_id` and `retry_after` a resend reads. Retries before the `202` keep the
+retry policy's own budget; if they have used that window up, the queue is looked
+at once and a run already done is returned. A `202` that
+carries neither `Preference-Applied` nor `Idempotent-Replayed` is never returned
+as output: it raises `ComfyError` (`code="invalid_response"`) carrying the key,
+the response's request id and, on `details["handle"]`, the body — so a queue
+`request_id` it names can still be collected with `models.handle()`. On a
+handed-off `run_detailed`, `handed_off` is `True` and a missing
+`serving_provider` / `dropped_params` means "not disclosed", since the run was
+accepted before any provider was dispatched.
+
+### Two result shapes — JSON, or the model's own bytes
+
+Router forwards the partner's output *under the partner's own media type*, so
+`run` returns one of two things, decided by the response's `Content-Type`:
+
+| The model answers with | You get back | Read it as |
+|---|---|---|
+| a JSON document (`application/json`, or a `+json` type) | `dict` | `result["images"][0]["url"]` |
+| raw bytes under its own media type (`audio/mpeg`, ...) | `BinaryResult` | `result.content`, `result.content_type`, `result.request_id` |
+
+Almost every model in the catalog is the first row, and that shape is unchanged.
+The second row is for a model whose partner answers a generation *directly as a
+file* — the ElevenLabs audio models are the first of these. The bytes come back
+exactly as they arrived: not base64-encoded, not wrapped in a dict, not decoded
+or transcoded. Write them to a file and you have the file the partner produced:
+
+```python
+from pathlib import Path
+
+from comfy_sdk import BinaryResult, Comfy
+
+client = Comfy(api_key="comfyui-...")
+result = client.models.run(
+    "elevenlabs/eleven_v3",
+    {"inputs": [{"text": "Hello from Comfy Router.", "voice_id": "..."}]},
+)
+
+assert isinstance(result, BinaryResult)
+print(result.content_type)          # 'audio/mpeg'
+print(result.request_id)            # the server's X-Comfy-Request-Id, or None
+Path("hello.mp3").write_bytes(result.content)
+```
+
+`BinaryResult` is importable from `comfy_sdk` for exactly this `isinstance`
+check. Which shape a given model returns is in its own contract —
+[`models.schema`](#modelsschema--what-a-model-takes-and-what-it-returns)
+fetches it — whose `200` is `application/json` for a JSON model and `*/*` with
+`format: binary` for a bytes one.
+
+Note `content_type` keeps the header's **parameters**, because for some media
+types the parameters are part of what the bytes are — ElevenLabs' `pcm_*` output
+formats come back as `audio/L16; rate=16000`, and the sample rate is not
+decoration. It is bounded and stripped of unprintable characters first, the way
+every other server-supplied string this SDK hands you is; no real media type
+contains either, so what you get is what was sent. And a `200` whose
+`Content-Type` *claims* JSON but whose body will not parse is still an error
+(`ComfyError`, `code="invalid_response"`), not bytes: there the response
+promised a document and did not deliver one.
+
+A non-JSON `200` reaches you even when it is an intermediary's error page or an
+empty body — this route's `200` means a generation ran and was billed, so the
+SDK will not destroy one it merely finds suspicious. Two checks tell you:
+`result.request_id is None` means no Router answer was seen at all (Router's
+contract marks that header required on every answer it sends, so an HTML
+interstitial from a proxy in front of it has none), and `not result.content`
+means nothing was delivered. Check them before writing `content` to disk.
+
+### `models.list` — what you can run
+
+```python
+from comfy_sdk import Comfy
+
+with Comfy(api_key="comfyui-...") as client:
+    for model in client.models.list():
+        print(model.id, model.billing)
+```
+
+That walks Router's model catalog — `GET https://api.comfy.org/v2/models` —
+page by page, following `next_cursor` while `has_more` is true, and yields one
+`CatalogModel` per entry: `id` (the `{provider}/{model}` id `models.run` takes),
+`provider`, `model`, and `billing` (per-model billing facts such as
+`charges_on_policy_rejection`, never prices). Nothing is fetched until you
+iterate, and each loop is a fresh walk.
+
+For one page and its paging facts instead, call `.page()`:
+
+```python
+page = client.models.list(limit=50).page()
+page.data          # tuple of CatalogModel
+page.has_more      # walk on this, not on a short page
+page.next_cursor   # pass back as list(cursor=...) for the next page
+page.limit         # the page size the server actually served
+page.request_id    # X-Comfy-Request-Id, for a support request
+```
+
+`limit` is sent as given. The server defaults to 20 and clamps anything above
+100 down to 100 rather than rejecting it, so read `page.limit` for the size you
+got. The cursor is opaque and only good for the walk that produced it. On
+`AsyncComfy` it is `async for model in client.models.list():` and
+`await client.models.list().page()`.
+
+### `models.schema` — what a model takes, and what it returns
+
+```python
+with Comfy(api_key="comfyui-...") as client:
+    result = client.models.schema("bfl/flux-2-pro")
+    document = result.document   # the model's own OpenAPI document
+    etag = result.etag           # keep it for the next call
+```
+
+That is `GET https://api.comfy.org/v2/models/bfl/flux-2-pro/openapi.json`: the
+model's input schema (the body `models.run` sends) and its output schema, as a
+standalone OpenAPI document. The id is validated exactly as `models.run`
+validates it, before any request.
+
+Pass a tag you stored earlier to make the read conditional. When the document
+has not changed, the server answers `304` with no body, and you get
+`unchanged=True` back rather than an exception:
+
+```python
+result = client.models.schema("bfl/flux-2-pro", etag=etag)
+if result.unchanged:
+    ...  # your cached document is still current; result.document is None
+else:
+    document, etag = result.document, result.etag
+```
+
+The SDK keeps no cache, so storing the tag and the document is up to you. An
+unknown model raises `ModelNotFound`, and `await client.models.schema(...)` is the
+async form.
+
+Both methods use the same host and credential as `models.run`, raise the same
+typed Router exceptions (see
+[Catching Comfy Router errors](#catching-comfy-router-errors)), and default to
+a 30-second timeout. Pass `timeout=` seconds, an `httpx.Timeout`, or `None` to
+wait indefinitely.
 
 ### Image to image — upload an asset first
 
@@ -498,8 +856,10 @@ result = client.models.run(
 )
 ```
 
-Which form a model takes is in its input schema — `GET
-/v2/models/{provider}/{model}/openapi.json`, or the model's page in the
+Which form a model takes is in its input schema —
+`client.models.schema("bfl/flux-2-pro").document` (see
+[`models.schema`](#modelsschema--what-a-model-takes-and-what-it-returns)), or
+the model's page in the
 [Router model catalog](https://docs.comfy.org/development/comfy-router/models).
 
 Because the server may legitimately hold the connection for minutes, `run` uses
@@ -535,7 +895,7 @@ The handle carries four operations:
 | | |
 |---|---|
 | `handle.status()` | one authoritative poll, returned as a `QueueUpdate` (`status`, `queue_position`, `error_type`, `retry_after`, `raw`) |
-| `handle.get(timeout=None)` | poll to completion, then return the provider's own payload — the same value `run` would have returned |
+| `handle.get(timeout=None)` | poll to completion, then return the provider's own payload — the same value `run` would have returned, including the `BinaryResult` branch from "Two result shapes" above |
 | `handle.cancel()` | ask the server to cancel. A request, not a guarantee: a request that already completed stays completed |
 | `handle.iter_events(timeout=None)` | the poll loop with its updates exposed — yields the first observation, every change of status or queue position, and the completion |
 
@@ -551,8 +911,43 @@ failed *and* a cancelled request as `COMPLETED` carrying an `error_type`, so
 back as a result. `iter_events` deliberately does not raise — it is a view of
 the queue's progress, and `get()` is the one that collects.
 
+When Router quotes the request's cost up front, the handle carries it as
+`handle.estimate`, a `CostEstimate`:
+
+```python
+if handle.estimate is not None:
+    if handle.estimate.is_exact or handle.estimate.is_free:
+        print(handle.estimate.amount)  # dollars as a decimal string, e.g. "0.04"; "0" if free
+    elif handle.estimate.is_estimated:
+        print(handle.estimate.min_amount, handle.estimate.max_amount)
+```
+
+`None` means **no quote is available, never "no charge"**: the estimate is not
+enabled for every caller, it is omitted when the submit was answered by an
+idempotent replay (the original quote is not stored), and a rehydrated handle
+never has one. When present, `source` (`exact` / `estimated` / `free` /
+`unknown`, and any other value read as `unknown`) says how much to trust the
+figure; a `free` quote's `amount` is `"0"` (and its cents and credits figures,
+when present, are `0`), and an `unknown` quote carries a `reason` instead. The quote is priced at Comfy's standard list price (or, for a
+model billed what its vendor reports, from the vendor's published price list),
+so `exact` means exact at list price — it does not reflect negotiated rates,
+and the settled charge in your workspace's usage and billing records is what you
+pay. It is not a price lock either: the run is charged at the rates in force
+when it is rated.
+
+When Router translated the body for another provider and could not carry every
+native field, `handle.dropped_params` discloses what was dropped and why, as it
+does on a `run_detailed` result. Entries are sentences to read, and the list
+is not guaranteed complete: Router bounds its size, so a long entry is cut (it
+ends in `…`), one entry can stand for several fields, and entries that did not
+fit are replaced by a final one stating how many were left out, a lower bound on
+the fields affected. On the handle `submit` returned, `None` means no
+translation ran or it dropped nothing; on a rebuilt handle (below) it is always
+`None`, meaning "not disclosed", whatever the original submit dropped.
+
 Rehydrate a handle in another process from the two ids that address the
-request, with no call made:
+request, with no call made (the cost quote and `dropped_params` do not come back
+with it, so keep them alongside the ids if a later process needs them):
 
 ```python
 handle = client.models.handle("fal-ai/flux-pro", request_id)
@@ -604,7 +999,16 @@ async with AsyncComfy(api_key="comfyui-...") as client:
 This surface is **gated server side**. A caller the queue is not switched on
 for is answered `403 not_enabled`, which arrives as
 `comfy_sdk.router_exceptions.NotEnabled` — nothing about the request is wrong,
-and it is terminal: do not retry it.
+and it is terminal: do not retry it. The same `403 not_enabled` also refuses a
+*model* whose partner answers a generation directly as bytes: it cannot yet be
+queued, nothing is queued or charged, and `client.models.run` serves it instead —
+so read `.detail` before concluding the account is not switched on.
+
+A caller with too many queued requests already waiting is refused
+`429 queue_backlog_full`, raised as `comfy_sdk.router_exceptions.QueueBacklogFull`.
+It is not `ConcurrencyLimitExceeded` (the synchronous route's in-flight bound):
+the queue parks a submit at that limit, and this is the separate bound on how many
+may be left waiting. It clears as your own queued requests finish.
 
 ### Retrying a run without paying for it twice
 
@@ -695,8 +1099,10 @@ many times the default 60-second budget on its own, leaving no room for the
 retry you just asked for. `collect_max_elapsed` does not help here — that budget
 is the collect class's alone.
 
-`retry` governs `client.models` only. `submit()`/`run()` on the client keep
-their own 429 handling, which follows the server's `Retry-After`.
+`retry` governs `client.models` only. `submit()`/`run()` and `list_jobs()` on
+the client keep their own 429 handling, which follows the server's
+`Retry-After` but waits at least one second, so `Retry-After: 0` cannot drive a
+tight retry loop.
 
 ### Collecting a generation after a lost response
 
@@ -776,6 +1182,73 @@ resend freely": check for it before replaying, as the snippet above does, rather
 than passing it straight back into `idempotency_key=` where `None` means "mint a
 fresh one" and starts a second billed generation.
 
+## Realtime sessions
+
+Comfy Router serves realtime models (today `google/genie-4` and
+`xai/grok-voice`) over a WebSocket. `client.realtime.connect` builds
+the URL on the client's `COMFY_ROUTER_BASE_URL`, authenticates with the
+client's API key (an `X-API-Key` header; or pass `id_token=` to send a bearer
+token in the subprotocol offer instead) and hands back the open socket. It
+needs the `realtime` extra:
+
+```bash
+pip install 'comfy-sdk[realtime]'
+```
+
+```python
+import json
+
+from comfy_sdk import Comfy
+
+# Your first message, in the model's own protocol. Encode it before opening the
+# session, so a serialization error doesn't leave an unused session open.
+payload = json.dumps({"type": "..."})  # Google sessions: JSON text frames
+
+client = Comfy()
+with client.realtime.connect("google/genie-4") as session:
+    session.socket.send(payload)
+    frame = session.socket.recv()
+```
+
+```python
+import msgpack
+
+from comfy_sdk import AsyncComfy
+
+payload = msgpack.packb({"type": "..."})  # fal sessions: MessagePack
+
+async with AsyncComfy() as client:
+    async with await client.realtime.connect("xai/grok-voice") as session:
+        await session.socket.send(payload)
+        frame = await session.socket.recv()
+```
+
+No codec is bundled: `session.wire_format` is `"json"` or `"msgpack"`, and
+fal-served sessions need a MessagePack encoder such as the `msgpack` package.
+A session is **billed per second while it is open** (a Google-served session
+has a grace period before its first media, so a short one that exchanges no
+media may not be billed at all), and a workspace may hold **one live WebSocket
+session at a time**, so close sessions you are done with. A refused upgrade raises the same typed `RouterError`
+subclasses as `client.models` (`InsufficientCredits`,
+`ConcurrencyLimitExceeded`, ...), with the specific realtime reason on
+`exc.refusal_code` (for example `router.realtime.session_already_live`). Unlike
+`client.models`, a refusal that carries no bucket (an intermediary's bare `503`)
+arrives as `RouterError` itself, with the status on `.http_status`. Models
+Router serves on a different realtime surface (WebRTC or LiveKit) are refused
+locally with `ComfyError(code="realtime_unsupported_model")`, naming where to
+go instead. The `comfy_sdk.realtime` module docstring lists the refusal codes
+and the close codes the server uses.
+
+`id_token=` replaces the API key on the socket, not at construction: against
+Comfy Cloud, `Comfy()` and `AsyncComfy()` still raise `MissingApiKey` with no
+key, so a token-only caller passes a placeholder `api_key=` (it is not sent on
+a session opened with `id_token=`). A handshake redirect is followed only
+within the Router origin; one to another host is refused as a `RouterError`,
+so the credential never reaches it. The handshake is logged with the
+credential masked, so `DEBUG` logging on `websockets` does not write the key or
+token into your logs. `max_size=` (default 1 MiB, `None` for no
+limit) caps one inbound message.
+
 ## Sync and async
 
 `Comfy` and `AsyncComfy` expose the identical surface — swap the import and
@@ -823,12 +1296,28 @@ asset, job, event, and output helpers translate protocol errors, so catches of
   when a failure that could actually have claimed the key preceded the refusal —
   after a never-delivered `ConnectError` or a released `429`, a `422` is a
   genuine refusal of a key spent elsewhere and is raised as itself.
-- `InsufficientCredits` — the account can't afford the job.
+- `InsufficientCredits` — the account can't afford the job. Shared with the
+  Router surface (see [Catching Comfy Router errors](#catching-comfy-router-errors)),
+  as `Unauthorized` and `Forbidden` are.
 - `QueueFull` — backpressure; carries `.retry_after` seconds. `client.submit`
   retries 429 responses with `Retry-After` for a bounded budget (including
   deployment warm-up), then raises the translated error if backpressure remains.
+- `RateLimited` — the service is throttling the caller (`rate_limited`, HTTP
+  429): usually the account's request allowance for a time window is spent,
+  but the v2 job routes also answer it while a service they depend on is
+  briefly unavailable, so do not read it as proof the allowance is used up.
+  `.retry_after` is the seconds to wait when the response sent a delta-seconds
+  `Retry-After`, and `None` otherwise (no header, or an HTTP-date); it is not
+  defaulted to `0` the way `QueueFull`'s is, so check it before sleeping on it.
+  Unlike `QueueFull` it is not about queue depth, and nothing the caller does
+  clears it early: wait out `Retry-After` and retry. Shared with the Router
+  surface, as `InsufficientCredits` is.
 - `JobFailed` — a job reached a non-`succeeded` terminal state; `.error`
-  carries node-level detail when the platform provided one.
+  carries node-level detail when the platform provided one, and
+  `.failure_category` is why the job failed as a `FailureCategory`
+  (`invalid_input`, `content_refused`, `out_of_gpu_memory`,
+  `missing_model_or_node`, `workflow_logic` or `other`), or `None` when the
+  error names none. `job.failure_category` reads the same off the handle.
 - A plain `ComfyError` whose `.code` reads `http_<status>` (`http_503`,
   `http_500`) — the response was answered by something in front of Router
   rather than by the service itself, so no service verdict was reached: no
@@ -849,6 +1338,78 @@ except JobFailed as e:
 except Unauthorized:
     print("check your api_key")
 ```
+
+### Catching Comfy Router errors
+
+`client.models.*` talks to Comfy Router, whose closed error set has its own one
+class per bucket in **`comfy_sdk.router_exceptions`**. Every one of them
+descends from `RouterError`, so the broad catch is one clause:
+
+```python
+from comfy_sdk import RouterError                       # the base — also on the root
+from comfy_sdk.router_exceptions import NotEnabled      # the per-bucket names
+
+try:
+    result = client.models.run("fal-ai/flux-pro", {"prompt": "a cat"})
+except NotEnabled:
+    print("Router is not switched on for this key yet")  # terminal — do not retry
+except RouterError as exc:
+    print(exc.error_type, exc.request_id)                # every other bucket
+```
+
+`BudgetExceeded` carries the spend budgets that blocked the call as `budget` (one
+`SpendBudgetDetail` or `None`) and `blocking_budgets` (a tuple, empty when the
+response did not carry the list). Their ids, mode and amounts are shown to the
+workspace Owner only and are `None` for anyone else.
+
+`RouterError` covers every refusal Router itself answered with, including a
+bucket newer than your installed version — Router names the bucket on every
+error it sends, and that is what types the exception. A response that never
+reached Router carries no bucket to read (an intermediary's HTML `404`, a bare
+`503 no healthy upstream`), so it arrives as a plain `ComfyError` with the
+status on `.http_status` — unless it lands on one of the four codes both
+surfaces share (below), which raises that shared class instead: a v2 envelope
+naming one of them, or a bare `401`/`402`/`403` whose status alone maps to
+`unauthorized`/`insufficient_credits`/`forbidden` — so `except RouterError`
+firing is not by itself proof that Router answered. Keep an `except ComfyError`
+outside the clause above if you need to handle the rest in the same place.
+
+`RouterError` is exported from the package root because it is the handler most
+callers write first. The twenty-five per-bucket classes stay in
+`comfy_sdk.router_exceptions` — `InvalidInput`, `ContentPolicyViolation`,
+`ProviderError`, `ProviderTimeout`, `InsufficientCredits`, `BudgetExceeded`,
+`BudgetCheckUnavailable`, `ModelNotFound`,
+`Unauthorized`, `Forbidden`, `ConcurrencyLimitExceeded`, `ClientDisconnected`,
+`InternalError`, `DeadlineExceeded`, `NotEnabled`, `ServiceUnavailable`,
+`RateLimited`, `Cancelled`, `QueueTimeout`, `RequestNotFound`,
+`QueueBacklogFull`, `ResultExpired`, `ByokCredentialRejected`, `NoOutput`,
+`PersistOutputsForbidden` — one import path
+for the whole set rather than half of it here and half of it there. A bucket added to Router after your installed version
+arrives as `RouterError` itself, with the raw value readable on `.error_type`.
+
+Four of those names — `Unauthorized`, `Forbidden`, `InsufficientCredits`,
+`RateLimited` — are also exported by `comfy_sdk` and `comfy_sdk.exceptions`. **They are the same
+class**, re-exported, not a second one wearing the same name, so
+`except InsufficientCredits` catches the refusal whichever import you wrote. The
+consequence worth knowing is the other direction: because one class cannot
+descend from `RouterError` on one surface and not on the other, a *workflow*
+call that fails `401`/`403`/`402`, or `429` with `rate_limited`, raises a
+`RouterError` subclass too, so `except RouterError` is slightly wider than its
+name for exactly those four.
+
+A `cancel()` the server declines raises `AlreadyCompleted` when the request had
+already finished — there was nothing left to stop, and the result is still
+collectable with `handle.get()`. It descends from `CancelRefused`, the base to
+catch when all you want to know is "the cancel did not take"; both are
+`RouterError`s and both are on the package root.
+
+`AlreadyCompleted` is the only refusal shape this version recognises, so
+`except CancelRefused` fires for exactly it today. A refusal this SDK has not
+been taught is a `409` that names no bucket and no code at all — nothing
+identifies it as a refusal — so it stays an untyped `ComfyError` rather than
+being guessed at. Catch `ComfyError` if you need the residue too, and treat the
+next `handle.status()` as authoritative either way: cancelling is a request,
+not a guarantee.
 
 ## Architecture — two layers
 

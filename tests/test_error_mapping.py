@@ -13,11 +13,13 @@ import pytest
 import comfy_low.transport as low_transport
 from comfy_low.errors import (
     ApiError,
+    Forbidden,
     HashMismatch,
     QueueFull,
     Unauthorized,
     clean_body_excerpt,
     error_from_envelope,
+    sse_error_from_frame,
 )
 from comfy_sdk.exceptions import ComfyError, NotFound, to_sdk_error
 from comfy_sdk.exceptions import HashMismatch as SdkHashMismatch
@@ -183,17 +185,77 @@ def test_a_bodyless_401_still_maps_to_unauthorized() -> None:
     assert isinstance(err, Unauthorized)
 
 
-def test_a_router_validation_body_degrades_rather_than_coercing_its_detail() -> None:
+def test_a_router_validation_body_is_read_rather_than_coerced_into_the_message() -> None:
     # Router's per-field validation body is the FastAPI `detail[]` shape. A
-    # list is not a message: stringifying it would put a Python repr in front of
-    # a caller, so the status-derived message answers instead.
+    # list is still not a message -- stringifying it would put a Python repr in
+    # front of a caller -- so the entries are read instead: they ride up raw for
+    # the translation boundary to type, and their own `msg` values become the
+    # message.
     err = error_from_envelope(
         500,
         {"detail": [{"loc": ["body", "steps"], "msg": "too large", "type": "value_error"}]},
         error_type="internal_error",
     )
     assert err.code == "internal_error"
-    assert err.message == "HTTP 500"
+    # `<loc>: <msg>`, the same rendering the queued surface uses.
+    assert err.message == "body.steps: too large"
+    # The intent the old status-derived message protected, unchanged: whatever
+    # reaches `str(exc)` is prose, never a repr of the array.
+    assert "[" not in err.message
+    assert err.validation_errors == (
+        {"loc": ["body", "steps"], "msg": "too large", "type": "value_error"},
+    )
+
+
+def test_a_validation_body_whose_entries_name_nothing_still_degrades() -> None:
+    # The entries decoded, so they are carried; none of them named a field OR a
+    # reason, so there is nothing to say but the status. Both halves matter: a
+    # caller that branches on `.errors` still gets them, and the message never
+    # becomes an empty string. (An entry that names a field but no message is a
+    # separate case -- it surfaces the field, see the loc-only test below.)
+    err = error_from_envelope(
+        422,
+        {"detail": [{"type": "missing"}, {"msg": "   "}]},
+        error_type="invalid_input",
+    )
+    assert err.message == "HTTP 422"
+    assert err.validation_errors == ({"type": "missing"}, {"msg": "   "})
+
+
+def test_a_validation_entry_with_a_loc_but_no_msg_names_the_field() -> None:
+    # A field named with no reason still beats the bare status: the loc alone
+    # tells the caller which field the server rejected. A blank `msg` reads as
+    # absent, exactly as `_clean` treats every other whitespace-only wire string.
+    err = error_from_envelope(
+        422,
+        {"detail": [{"loc": ["body", "steps"]}, {"msg": "   "}]},
+        error_type="invalid_input",
+    )
+    assert err.message == "body.steps"
+    assert err.validation_errors == ({"loc": ["body", "steps"]}, {"msg": "   "})
+
+
+def test_a_string_detail_still_wins_over_the_array_reading() -> None:
+    # The request-level shape is untouched: `detail` as a string is the message
+    # and carries no entries.
+    err = error_from_envelope(403, {"detail": "not enabled"}, error_type="not_enabled")
+    assert err.message == "not enabled"
+    assert err.validation_errors == ()
+
+
+def test_an_envelope_message_outranks_the_validation_entries() -> None:
+    # Precedence is unchanged by the new reading: `error.message` is the
+    # envelope's own statement of the cause and still wins. The entries are
+    # carried regardless -- they are data, not a fallback for the message.
+    err = error_from_envelope(
+        422,
+        {
+            "error": {"code": "invalid_workflow", "message": "the graph is invalid"},
+            "detail": [{"loc": ["body", "steps"], "msg": "too large"}],
+        },
+    )
+    assert err.message == "the graph is invalid"
+    assert err.validation_errors == ({"loc": ["body", "steps"], "msg": "too large"},)
 
 
 @pytest.mark.parametrize("body", [None, {}, {"error": None}, {"error_type": "   "}, {"detail": 7}])
@@ -218,7 +280,6 @@ def test_a_body_that_names_no_bucket_still_falls_back_to_the_status(body: object
         ("invalid_input", 422, "InvalidInput"),
         ("model_not_found", 404, "ModelNotFound"),
         ("concurrency_limit_exceeded", 409, "ConcurrencyLimitExceeded"),
-        ("rate_limited", 429, "RateLimited"),
         ("provider_error", 500, "ProviderError"),
         ("deadline_exceeded", 504, "DeadlineExceeded"),
     ],
@@ -235,9 +296,11 @@ def test_a_router_only_bucket_raises_its_typed_class(
     assert err.retry_after == 7
 
 
-@pytest.mark.parametrize("code", ["unauthorized", "forbidden", "insufficient_credits"])
+@pytest.mark.parametrize(
+    "code", ["unauthorized", "forbidden", "insufficient_credits", "rate_limited"]
+)
 def test_a_bucket_both_surfaces_spell_keeps_its_v2_class(code: str) -> None:
-    # These three codes are spelled identically by the v2 envelope and by
+    # These four codes are spelled identically by the v2 envelope and by
     # Router, and the code string alone cannot say which surface answered.
     # Retyping them to the RouterError twins would break every jobs-surface
     # handler to fix none -- the v2 classes fire on the router surface too.
@@ -245,6 +308,53 @@ def test_a_bucket_both_surfaces_spell_keeps_its_v2_class(code: str) -> None:
 
     err = to_sdk_error(ApiError("no", code=code, http_status=403))
     assert type(err) is getattr(sdk, "".join(p.title() for p in code.split("_")))
+
+
+def test_a_v2_envelope_rate_limited_is_the_shared_router_class() -> None:
+    # Deliberate sharing, not a mis-mapping: the v2 jobs/assets throttle and
+    # Router's `rate_limited` bucket are spelled the same way and the code alone
+    # cannot say which answered, so a v2 envelope with no Router header still
+    # raises the Router class -- exactly as `unauthorized`, `forbidden` and `insufficient_credits`
+    # do. `error_type` is left unset to prove the class comes from the code alone.
+    from comfy_sdk.router_exceptions import RateLimited, RouterError
+
+    exc = ApiError("slow down", code="rate_limited", http_status=429, retry_after=7)
+    assert exc.error_type is None
+    err = to_sdk_error(exc)
+    assert type(err) is RateLimited
+    assert isinstance(err, RouterError)
+    assert err.code == "rate_limited"
+    assert err.error_type == "rate_limited"
+    assert err.retry_after == 7
+
+
+def test_a_v2_rate_limited_raises_the_one_shared_rate_limited_class() -> None:
+    # The v2 job routes document `rate_limited` with the same spelling Router
+    # uses, so the class is reachable from the package root, `exceptions` and
+    # `router_exceptions` -- one object -- and keeps the server's pacing hint.
+    import comfy_sdk
+    import comfy_sdk.exceptions as sdk
+    import comfy_sdk.router_exceptions as rx
+
+    err = to_sdk_error(ApiError("slow down", code="rate_limited", http_status=429, retry_after=3))
+    assert comfy_sdk.RateLimited is sdk.RateLimited is rx.RateLimited
+    assert type(err) is comfy_sdk.RateLimited
+    assert err.retry_after == 3
+    assert err.http_status == 429
+
+
+def test_a_v2_rate_limited_envelope_is_typed_at_the_low_layer() -> None:
+    import comfy_low
+    import comfy_low.errors as low
+
+    err = error_from_envelope(
+        429, {"error": {"code": "rate_limited", "message": "slow down"}}, retry_after=3
+    )
+    assert type(err) is low.RateLimited is comfy_low.RateLimited
+    assert err.code == "rate_limited"
+    assert err.retry_after == 3
+    # A code-less 429 still decodes to the queue-depth reading.
+    assert type(error_from_envelope(429, None)) is QueueFull
 
 
 # --- a response nothing in the stack recognised ---
@@ -296,6 +406,21 @@ def test_a_message_the_server_actually_sent_is_not_joined_to_the_excerpt() -> No
         503, {"detail": "router is draining"}, body_excerpt='{"detail": "router is draining"}'
     )
     assert str(err) == "router is draining"
+    assert err.body_excerpt is None
+
+
+def test_a_validation_array_that_states_a_message_drops_the_excerpt_too() -> None:
+    # The same rule reached through the array: the entries stated the cause, so
+    # the raw JSON stops being glued onto `str(exc)`. That gluing was the whole
+    # of what a caller used to see for a per-field failure.
+    raw = '{"detail": [{"loc": ["body", "steps"], "msg": "too large"}]}'
+    err = error_from_envelope(
+        422,
+        {"detail": [{"loc": ["body", "steps"], "msg": "too large"}]},
+        error_type="invalid_input",
+        body_excerpt=raw,
+    )
+    assert str(err) == "body.steps: too large"
     assert err.body_excerpt is None
 
 
@@ -472,3 +597,339 @@ def test_an_undecodable_success_body_keeps_what_was_served_instead() -> None:
     assert str(err) == (
         "Could not decode the 200 response body as JSON: <html>proxy: gateway timeout</html>"
     )
+
+
+# --- the per-field summary is sanitised, bounded, and one string per body ---
+#
+# The `detail[]` summary reaches `str(exc)`, a traceback and a log line, and its
+# `msg` is server-, proxy- or provider-controlled text. It gets the same
+# treatment every other body-derived string gets (`clean_body_excerpt`), and the
+# awaited `models.run` path and the queued surface render it through one
+# summariser so a caller's branch cannot work on one and silently not the other.
+
+
+def test_summarise_detail_names_each_field_rather_than_collapsing() -> None:
+    # Two `field required` entries must not collapse to the unrecoverable
+    # `field required; field required`: the loc is what tells them apart.
+    from comfy_low.errors import summarise_detail
+
+    summary = summarise_detail(
+        [
+            {"loc": ["body", "a"], "msg": "field required"},
+            {"loc": ["body", "b"], "msg": "field required"},
+        ]
+    )
+    assert summary == "body.a: field required; body.b: field required"
+    # An integer index renders like the queued surface's `.location`.
+    assert summarise_detail([{"loc": ["body", "images", 0], "msg": "bad"}]) == "body.images.0: bad"
+    # Nothing to summarise -> None, so the caller falls back to the status.
+    assert summarise_detail([]) is None
+    assert summarise_detail([1, "x"]) is None
+    assert summarise_detail("not a sequence of entries") is None
+
+
+def test_a_validation_summary_is_sanitised_before_it_reaches_str() -> None:
+    # A newline, a C0 NUL and an ANSI escape in a provider `msg` must not reach
+    # the terminal reading the error verbatim -- the escape's ESC byte is the
+    # dangerous part and is reduced to a space, whitespace collapses to one line.
+    err = error_from_envelope(
+        422,
+        {"detail": [{"loc": ["body", "steps"], "msg": "line one\nline\x1b[2Jtwo\x00three"}]},
+        error_type="invalid_input",
+    )
+    assert "\n" not in err.message
+    assert "\x1b" not in err.message
+    assert "\x00" not in err.message
+    assert err.message == "body.steps: line one line [2Jtwo three"
+
+
+def test_a_validation_summary_is_capped_at_the_excerpt_limit() -> None:
+    # Many long entries could otherwise make the message arbitrarily large; the
+    # same 256-char cap the excerpt gets applies to the summary.
+    from comfy_low.errors import _BODY_EXCERPT_LIMIT
+
+    err = error_from_envelope(
+        422,
+        {"detail": [{"msg": "x" * 5000} for _ in range(10)]},
+        error_type="invalid_input",
+    )
+    assert len(err.message) == _BODY_EXCERPT_LIMIT
+
+
+def test_a_detail_array_of_non_mappings_never_leaks_a_list_repr() -> None:
+    # When the array yields no summary -- every member a non-mapping -- the
+    # message falls through to `_clean(raw_detail)` with the LIST. `_clean`'s
+    # isinstance guard is load-bearing there: without it the caller's message
+    # would be a Python list repr. It degrades to the status instead.
+    err = error_from_envelope(422, {"detail": [1, "x", 2]}, error_type="invalid_input")
+    assert err.message == "HTTP 422"
+    assert "[" not in err.message
+    assert err.validation_errors == ()
+
+
+# --- a `detail[]` array identifies the Router surface even under the
+#     status-derived guess a stripped header falls to, or a code this version
+#     does not know: the typed entries must not be dropped by the non-Router
+#     branch.
+
+
+def test_a_validation_array_under_a_shared_bucket_keeps_its_entries() -> None:
+    import comfy_sdk.router_exceptions as rx
+
+    low = error_from_envelope(
+        401,
+        {"detail": [{"loc": ["body", "key"], "msg": "field required"}]},
+        error_type="unauthorized",
+    )
+    err = to_sdk_error(low)
+    # `unauthorized` is one of the three buckets both surfaces spell alike. They
+    # are a single class now (#157), re-exported from both modules, so there is
+    # no longer a collision to resolve -- `except RouterError` and
+    # `except comfy_sdk.Unauthorized` both catch this. What this test pins is the
+    # part that is still this change's: the array's typed entries survive the
+    # mapping instead of being dropped on the non-Router branch.
+    assert isinstance(err, rx.Unauthorized)
+    assert isinstance(err, rx.RouterError)
+    assert rx.Unauthorized is SdkUnauthorized
+    assert [e.msg for e in err.errors] == ["field required"]
+    assert err.errors[0].location == "body.key"
+
+
+def test_a_stripped_422_header_validation_array_keeps_its_v2_class() -> None:
+    import comfy_sdk.router_exceptions as rx
+    from comfy_sdk.exceptions import InvalidWorkflow
+
+    # No `error_type`: the 422 falls to the status-derived `invalid_workflow`
+    # guess. The `detail[]` array must NOT retype it into the Router hierarchy
+    # -- the array is a body shape any proxy or gateway can send, and the module
+    # rule is that only a response carrying a BUCKET gets retyped. Rerouting on
+    # the array would silently stop `except InvalidWorkflow` from firing.
+    low = error_from_envelope(422, {"detail": [{"loc": ["body", "steps"], "msg": "too large"}]})
+    assert low.code == "invalid_workflow"
+    err = to_sdk_error(low)
+    assert isinstance(err, InvalidWorkflow)
+    assert not isinstance(err, rx.RouterError)
+    # The per-field reasons still reach the caller: `summarise_detail` made them
+    # the message one layer down, which is what this change fixed.
+    assert "body.steps: too large" in str(err)
+
+
+def test_a_v2_envelope_with_an_array_keeps_its_class_details_and_summary() -> None:
+    import comfy_sdk.router_exceptions as rx
+    from comfy_sdk.exceptions import InvalidWorkflow
+
+    # An `error.message` AND a `detail[]` array, under a v2 envelope code. The
+    # class stays the one integrators catch, and `details` -- the per-node
+    # diagnostics `InvalidWorkflow` documents -- is still forwarded.
+    low = error_from_envelope(
+        422,
+        {
+            "error": {
+                "code": "invalid_workflow",
+                "message": "the graph is invalid",
+                "details": {"node_errors": {"3": "bad"}},
+            },
+            "detail": [{"loc": ["body", "steps"], "msg": "too large"}],
+        },
+    )
+    err = to_sdk_error(low)
+    assert isinstance(err, InvalidWorkflow)
+    assert not isinstance(err, rx.RouterError)
+    assert err.details == {"node_errors": {"3": "bad"}}
+    # The envelope's own message still wins as the human-readable string.
+    assert "the graph is invalid" in str(err)
+
+
+def test_a_loc_member_that_is_not_a_scalar_never_leaks_a_repr() -> None:
+    # `str(part)` on a nested member would render `['a', 'b']: bad` into the
+    # user-visible message -- the same list-repr leak `_clean`'s isinstance
+    # guard exists to stop, and `clean_body_excerpt` does not strip brackets.
+    err = error_from_envelope(
+        422,
+        {"detail": [{"loc": ["body", ["a", "b"], 0], "msg": "bad"}]},
+        error_type="invalid_input",
+    )
+    assert "[" not in err.message
+    assert err.message == "body.0: bad"
+
+
+def test_a_huge_detail_array_stops_accumulating_at_the_excerpt_budget() -> None:
+    from comfy_low.errors import _BODY_EXCERPT_LIMIT
+
+    # The cap must not be reached by rendering the whole server-controlled array
+    # and slicing the tail off: describing a body costs the same whether it is
+    # small or huge.
+    entries = [{"msg": "x" * 100} for _ in range(10_000)]
+    err = error_from_envelope(422, {"detail": entries}, error_type="invalid_input")
+    assert len(err.message) == _BODY_EXCERPT_LIMIT
+
+
+def test_an_unprintable_entry_does_not_spend_the_budget_it_cannot_fill() -> None:
+    from comfy_low.errors import summarise_detail
+
+    # The budget stops accumulation once there is enough to FILL the 256-char
+    # cap, so only text that survives the reduction may be charged to it. A
+    # control-only `msg` survives `_clean` -- `str.strip()` does not treat NUL
+    # as whitespace -- but sanitises away to nothing, so charging its raw length
+    # let one such entry exhaust the budget on its own, break the loop, and then
+    # contribute no output at all. Every readable entry behind it was lost and
+    # the caller got a bare `HTTP 422` -- the exact failure `summarise_detail`
+    # was written to end, reachable by anything that can set a response body.
+    entries = [{"msg": "\x00" * 2048}, {"loc": ["body", "seed"], "msg": "field required"}]
+    assert summarise_detail(entries) == "body.seed: field required"
+
+    err = error_from_envelope(422, {"detail": entries}, error_type="invalid_input")
+    assert err.message == "body.seed: field required"
+    # The raw entries are unaffected either way -- they are data, not display.
+    assert len(err.validation_errors) == 2
+
+    # The same for a run of them, and for the interleaved case: an entry that
+    # reduces to nothing is skipped, never merely truncated into the output.
+    # Control characters and a bidi override only -- an ANSI sequence would be
+    # a poor probe here, since only its ESC is unprintable and the `[31m` that
+    # follows is ordinary text that should and does survive.
+    noise = {"msg": "\x00\x01\u202e\x7f" * 512}
+    assert summarise_detail([noise] * 20 + [{"msg": "real"}]) == "real"
+    assert summarise_detail([{"msg": "a"}, noise, {"msg": "b"}]) == "a; b"
+    assert summarise_detail([noise] * 50) is None
+
+
+def test_a_shared_bucket_without_an_array_still_maps_by_code() -> None:
+    # The array is not what types a shared bucket: a bare `unauthorized` with no
+    # `detail[]` still maps by code to the one class both surfaces export.
+    err = to_sdk_error(ApiError("no", code="unauthorized", http_status=401))
+    assert isinstance(err, SdkUnauthorized)
+
+
+# --- the string forms are reduced too, not only the `detail[]` summary ---
+#
+# `error.message` and Router's request-level string `detail` are as
+# server-controlled as any body excerpt, and both become `str(exc)`. They used
+# to be merely `.strip()`ed, so an intermediary could put escape sequences and
+# ten thousand characters into whatever printed the exception.
+
+#: One string carrying every category the reduction exists for: an ANSI colour
+#: sequence (``Cc``), a newline that would break a one-line log record, a
+#: right-to-left override (``Cf``) that reverses how the rest reads, a NUL, and
+#: enough padding to flood the line it lands on.
+HOSTILE = "\x1b[31mBAD\x1b[0m\n\u202ereversed\x00" + "x" * 10_000
+
+
+def assert_bounded_and_printable(text: str) -> None:
+    """``text`` is one printable line no longer than the excerpt limit."""
+    import unicodedata
+
+    from comfy_low.errors import _BODY_EXCERPT_LIMIT
+
+    assert "\n" not in text
+    assert "\x1b" not in text
+    assert "\u202e" not in text
+    assert len(text) <= _BODY_EXCERPT_LIMIT
+    assert all(unicodedata.category(ch) not in {"Cc", "Cf", "Co", "Cs"} for ch in text)
+
+
+@pytest.mark.parametrize(
+    ("body", "kwargs"),
+    [
+        pytest.param(
+            {"detail": HOSTILE, "error_type": "provider_error"},
+            {"error_type": "provider_error"},
+            id="router-string-detail",
+        ),
+        pytest.param(
+            {"error": {"code": "boom", "message": HOSTILE}},
+            {},
+            id="v2-error-message",
+        ),
+    ],
+)
+def test_a_hostile_string_message_is_bounded_and_printable(body: dict, kwargs: dict) -> None:
+    from comfy_low.errors import _BODY_EXCERPT_LIMIT
+
+    status = 502 if "detail" in body else 500
+    err = error_from_envelope(status, body, **kwargs)
+
+    assert_bounded_and_printable(err.message)
+    assert_bounded_and_printable(str(err))
+    # Exactly the cap, not merely under it: the padding is long enough that a
+    # reduction which silently stopped short would still pass the bound above.
+    assert len(err.message) == _BODY_EXCERPT_LIMIT
+    # The message-found gate still holds -- a response that said something does
+    # not also carry a second copy of it as an excerpt.
+    assert err.body_excerpt is None
+
+
+def test_a_sanitised_message_keeps_the_words_the_server_sent() -> None:
+    # Reduction, not redaction: the unprintable characters become spaces and the
+    # text around them survives, so the reason is still readable.
+    err = error_from_envelope(
+        502, {"detail": "no healthy\x00upstream\n"}, error_type="provider_error"
+    )
+    assert err.message == "no healthy upstream"
+
+
+@pytest.mark.parametrize("raw", ["   ", "\n\t", "\u200b"])
+def test_a_blank_string_detail_still_falls_back_to_the_status(raw: str) -> None:
+    # Whitespace-only, and the zero-width space that reduces to whitespace: each
+    # reads as absent, exactly as it did when `_clean` did the reading, so the
+    # status-derived default fires rather than a blank description.
+    err = error_from_envelope(502, {"detail": raw}, error_type="provider_error")
+    assert err.message == "HTTP 502"
+    assert err.error_type == "provider_error"
+
+
+def test_a_hostile_message_does_not_disturb_the_code_fields() -> None:
+    # `clean_body_excerpt` is for the display text only. The code fields stay on
+    # `_clean`, so a wire token is never whitespace-collapsed or capped.
+    err = error_from_envelope(500, {"error": {"code": "  boom  ", "message": HOSTILE}})
+    assert err.code == "boom"
+
+
+# --- the events stream's terminal `error` frame ---
+
+
+@pytest.mark.parametrize(
+    ("code", "cls", "status"),
+    [
+        ("credential_expired", Unauthorized, 401),
+        ("forbidden", Forbidden, 403),
+        ("job_not_found", ApiError, 404),
+    ],
+)
+def test_sse_error_frame_maps_known_codes(code: str, cls: type, status: int) -> None:
+    err = sse_error_from_frame({"error": {"code": code, "message": "Stream ended"}})
+    assert err is not None
+    assert type(err) is cls
+    assert err.http_status == status
+    assert err.code == code  # verbatim, never normalised to the class default
+    assert err.message == "Stream ended"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"error": {"code": "stream_draining", "message": "bye"}},
+        # Generic codes are not frame codes: a reconnect gets the real response.
+        {"error": {"code": "unauthorized", "message": "bye"}},
+        {"error": {"code": "not_found", "message": "bye"}},
+        {},
+        {"error": "nope"},
+        {"error": {"code": 7}},
+        {"raw": "not json"},
+    ],
+)
+def test_sse_error_frame_without_a_known_code_builds_nothing(data: dict) -> None:
+    # Not known to end the job's stream for good, so the caller falls back to
+    # its poll-and-reconnect path instead of raising an untyped `HTTP 0`.
+    assert sse_error_from_frame(data) is None
+
+
+def test_credential_expired_translates_to_sdk_unauthorized() -> None:
+    frame_error = sse_error_from_frame({"error": {"code": "credential_expired"}})
+    assert frame_error is not None
+    err = to_sdk_error(frame_error)
+    assert isinstance(err, SdkUnauthorized)
+    assert err.code == "credential_expired"
+    assert err.http_status == 401
+    # `error_type` stays inside the closed Router set; the alias is on `.code`.
+    assert err.error_type == "unauthorized"

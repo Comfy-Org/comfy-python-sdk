@@ -25,6 +25,7 @@ from typing import Any, cast
 import httpx
 import pytest
 
+from comfy_low.errors import ApiError as LowApiError
 from comfy_low.transport import (
     MODEL_RUN_TIMEOUT,
     ROUTER_BASE_URL,
@@ -42,11 +43,13 @@ from comfy_sdk import (
     RetryPolicy,
 )
 from comfy_sdk.exceptions import ComfyError, NotFound, Unauthorized
-from comfy_sdk.models import AsyncModels, Models
+from comfy_sdk.models import AsyncModels, Models, RouterRunResult
 from comfy_sdk.router_exceptions import (
     ERROR_TYPE_HEADER,
     DeadlineExceeded,
+    InvalidInput,
     RouterError,
+    error_from_completion,
     error_from_response,
 )
 
@@ -539,6 +542,165 @@ def test_an_unmapped_failure_still_lands_as_a_comfy_error(server) -> None:
     assert excinfo.value.http_status == 503
 
 
+# --- a per-field validation failure, end to end --------------------------
+#
+# Router answers a model whose schema rejected the input with a `422` whose
+# body is a `detail` ARRAY, one entry per failing field, and the coarse bucket
+# on `X-Comfy-Error-Type` -- that body carries no `error_type` of its own. The
+# entries are the only place the provider-level reason survives, and
+# `RouterError.errors` is documented as populated whenever the response carried
+# them. Getting there means crossing the layer boundary: `comfy_low` decodes
+# the response but may not import `comfy_sdk`, so it carries the entries raw
+# and `to_sdk_error` types them.
+
+#: Two failing fields, the shape `spec/router-openapi.yaml` documents.
+VALIDATION_DETAIL: list[Any] = [
+    {
+        "loc": ["body", "steps"],
+        "msg": "ensure this value is less than or equal to 8",
+        "type": "less_than_equal",
+        "ctx": {"limit_value": 8},
+        "input": 50,
+    },
+    {
+        "loc": ["body", "model"],
+        "msg": "unknown model variant",
+        "type": "value_error",
+    },
+]
+
+
+def _assert_validation_surface(exc: InvalidInput) -> None:
+    """The whole contract of a per-field failure, asserted identically on both
+    clients so the sync and async paths cannot diverge on it."""
+    assert len(exc.errors) == 2
+    assert exc.errors[1].loc == ("body", "model")
+    assert exc.errors[1].msg == "unknown model variant"
+    assert exc.errors[1].type == "value_error"
+    # The bound the first entry carries, which the coarse bucket cannot express
+    # and which a caller reads to say what the limit actually was.
+    assert exc.errors[0].ctx == {"limit_value": 8}
+    assert exc.errors[0].input == 50
+    # The human-readable line is the entries summarised -- each `<loc>: <msg>`,
+    # the same rendering the queued surface produces -- not the `HTTP 422` a
+    # caller used to get, and not a Python repr of the array.
+    assert exc.detail == (
+        "body.steps: ensure this value is less than or equal to 8; "
+        "body.model: unknown model variant"
+    )
+    assert str(exc) == exc.detail
+    assert "[" not in exc.detail
+    assert exc.error_type == "invalid_input"
+    assert exc.http_status == 422
+    # The raw entries on the protocol error underneath: the carrier the
+    # layering rule forces, readable through `__cause__` for anyone debugging
+    # the boundary itself.
+    cause = exc.__cause__
+    assert isinstance(cause, LowApiError)
+    assert cause.validation_errors == tuple(VALIDATION_DETAIL)
+
+
+def test_a_per_field_validation_failure_populates_errors(server) -> None:
+    server.state.model_run_validation_detail = VALIDATION_DETAIL
+    with Comfy(retry=NO_RETRY) as client:
+        with pytest.raises(InvalidInput) as excinfo:
+            client.models.run(MODEL, ARGS)
+    _assert_validation_surface(excinfo.value)
+
+
+async def test_an_async_per_field_validation_failure_populates_errors_too(server) -> None:
+    server.state.model_run_validation_detail = VALIDATION_DETAIL
+    async with AsyncComfy(retry=NO_RETRY) as client:
+        with pytest.raises(InvalidInput) as excinfo:
+            await client.models.run(MODEL, ARGS)
+    _assert_validation_surface(excinfo.value)
+
+
+def test_a_validation_body_of_non_mappings_degrades_and_never_raises(server) -> None:
+    # A `detail` array whose members are not objects at all. Nothing can be
+    # typed out of them, so `.errors` is empty and the message falls back to
+    # the status -- decoding an error response must never replace a diagnosable
+    # failure with an undiagnosable one.
+    server.state.model_run_validation_detail = [1, "x"]
+    with Comfy(retry=NO_RETRY) as client:
+        with pytest.raises(InvalidInput) as excinfo:
+            client.models.run(MODEL, ARGS)
+    assert excinfo.value.errors == ()
+    assert excinfo.value.http_status == 422
+    # `HTTP 422` plus the body excerpt, which is exactly the pre-existing rule
+    # for a body that stated no message -- the excerpt is dropped only where a
+    # message WAS found, and none was here. Nothing about this case changed,
+    # and it is the response for which the raw text is the only description of
+    # what the server objected to.
+    cause = excinfo.value.__cause__
+    assert isinstance(cause, LowApiError)
+    assert cause.message == "HTTP 422"
+    assert cause.validation_errors == ()
+    assert excinfo.value.detail == 'HTTP 422: {"detail": [1, "x"]}'
+
+
+def test_the_run_and_queued_paths_agree_on_one_validation_body(server) -> None:
+    # The queued surface builds its exception from the completion payload
+    # (`error_from_completion`) and the awaited one from the HTTP response, so
+    # the two reach `.errors` by different code entirely. One wire body has to
+    # produce one set of entries, or a caller's branch works on `submit()` and
+    # silently does not on `run()`.
+    server.state.model_run_validation_detail = VALIDATION_DETAIL
+    with Comfy(retry=NO_RETRY) as client:
+        with pytest.raises(InvalidInput) as excinfo:
+            client.models.run(MODEL, ARGS)
+    queued = error_from_completion(
+        {"error_type": "invalid_input", "detail": VALIDATION_DETAIL},
+    )
+    assert queued is not None
+    assert excinfo.value.errors == queued.errors
+    # ...and the human-readable line, too: both surfaces summarise the array
+    # through one function, so a body that names two fields reads the same on
+    # `run()` and on the queued surface rather than collapsing to a bare join of
+    # the messages on one of them.
+    assert excinfo.value.detail == queued.detail
+    assert excinfo.value.detail == (
+        "body.steps: ensure this value is less than or equal to 8; "
+        "body.model: unknown model variant"
+    )
+
+
+def test_a_hostile_string_detail_reaches_the_caller_bounded_and_printable(server) -> None:
+    """The whole chain, on the one shape a real Router failure arrives in.
+
+    `models.run` -> `transport.parse_or_raise` -> `error_from_envelope` ->
+    `to_sdk_error` is the only path the SDK itself takes to a Router string
+    `detail`, so the reduction has to hold across all four rather than only in
+    the builder that applies it. The string carries every category the
+    reduction exists for -- an ANSI colour sequence, a newline, a
+    right-to-left override, a NUL -- plus enough padding to flood the log line
+    that prints it.
+    """
+    import unicodedata
+
+    from comfy_low.errors import _BODY_EXCERPT_LIMIT
+    from comfy_sdk.router_exceptions import ProviderError
+
+    hostile = "\x1b[31mBAD\x1b[0m\n\u202ereversed\x00" + "x" * 10_000
+    server.state.model_run_router_error_shape = True
+    server.state.model_run_error = (502, "provider_error")
+    server.state.model_run_error_detail = hostile
+
+    with Comfy(retry=NO_RETRY) as client:
+        with pytest.raises(ProviderError) as excinfo:
+            client.models.run(MODEL, ARGS)
+
+    exc = excinfo.value
+    for text in (exc.detail, str(exc)):
+        assert "\n" not in text
+        assert "\x1b" not in text
+        assert "\u202e" not in text
+        assert all(unicodedata.category(ch) not in {"Cc", "Cf", "Co", "Cs"} for ch in text)
+    assert len(exc.detail) == _BODY_EXCERPT_LIMIT
+    assert exc.error_type == "provider_error"
+    assert exc.http_status == 502
+
+
 # --- the key survives the failure ----------------------------------------
 #
 # The router's replay contract lets a caller who lost a response resend the
@@ -934,14 +1096,56 @@ def test_run_detailed_parses_dropped_params_as_json_not_as_a_comma_split() -> No
     # A value that is not JSON at all is kept whole rather than guessed at: one
     # intact entry a human can read beats two confident fragments.
     assert _detailed({"X-Comfy-Router-Dropped-Params": "not json"}).dropped_params == ("not json",)
+    # Nesting deep enough to exhaust the parser's recursion limit fits in a
+    # header and takes the same fallback rather than escaping as RecursionError.
+    deep = "[" * 100_000
+    assert _detailed({"X-Comfy-Router-Dropped-Params": deep}).dropped_params == (deep,)
 
 
 def test_run_detailed_reports_a_replay_from_the_headers_presence() -> None:
     # The header is absent on a fresh run rather than sent as `false`, so this
     # branches on presence — reading it as a boolean would make "absent" and
     # "false" indistinguishable from a bug that stopped sending it.
-    assert _detailed({"X-Comfy-Idempotent-Replayed": "true"}).replayed is True
+    assert _detailed({"Idempotent-Replayed": "true"}).replayed is True
     assert _detailed({}).replayed is False
+    # The contract spells the header bare. The `X-Comfy-` prefixed spelling the
+    # lift used to read is not a second name for it — it is not sent at all, so
+    # it must not be honoured as an alias either. Accepting it would keep the
+    # old bug alive under a test that looked like it covered the fix.
+    assert _detailed({"X-Comfy-Idempotent-Replayed": "true"}).replayed is False
+
+
+def test_run_detailed_reports_a_replay_off_a_real_replayed_response(server) -> None:
+    """The header name is the whole of this field, so pin it over the wire.
+
+    The unit test above hand-feeds a dict and would pass against whatever
+    spelling the lift happened to read — which is exactly how the lift came to
+    read `X-Comfy-Idempotent-Replayed`, a name the vendored contract does not
+    use, leaving `replayed` permanently `False` against a real deployment. Here
+    the stub answers a re-sent key the way the contract says Router does, so
+    the name has to match something the SDK did not choose.
+    """
+    with Comfy(retry=NO_RETRY) as client:
+        key = "replay-name-pin"
+        server.state.model_run_replay_store[key] = (server.state.model_run_result, None, None)
+        got = client.models.run_detailed(MODEL, ARGS, idempotency_key=key)
+    assert got.replayed is True
+
+
+def test_a_replayed_run_can_report_its_credits_too(server) -> None:
+    # A replay is the canonical reported-zero: it is answered from the record
+    # and not billed again. `credits_used` and `replayed` are only ever both
+    # meaningful on this one response, so pin the combination rather than
+    # assuming the two lifts compose.
+    server.state.model_run_response_headers = {"X-Comfy-Credits-Used": "0"}
+    with Comfy(retry=NO_RETRY) as client:
+        key = "replay-with-credits"
+        server.state.model_run_replay_store[key] = (server.state.model_run_result, None, None)
+        got = client.models.run_detailed(MODEL, ARGS, idempotency_key=key)
+    assert got.replayed is True
+    # Reported zero, not absent — the distinction the field exists to keep.
+    assert got.credits_used == "0"
+    assert got.credits_used is not None
 
 
 def test_run_returns_the_bare_body_so_the_default_surface_is_unchanged() -> None:
@@ -954,3 +1158,123 @@ def test_both_clients_expose_run_detailed(cls: type) -> None:
     # The suffix rule is about sync-vs-async naming, not about a second
     # operation — but both namespaces must still spell the same operations.
     assert hasattr(cls, "run_detailed")
+
+
+def test_run_detailed_surfaces_the_credits_router_reported_for_the_run() -> None:
+    """The body never states a price, so the header is the only disclosure.
+
+    Router stamps ``X-Comfy-Credits-Used`` on a run it priced. Dropping it --
+    as this closed shape did -- left a caller no way to reach it at all: the
+    dataclass is frozen and slotted, so they could not even attach the value
+    themselves from a response they had.
+    """
+    assert _detailed({"X-Comfy-Credits-Used": "0.42"}).credits_used == "0.42"
+
+
+def test_run_detailed_reports_an_unstamped_run_as_not_reported() -> None:
+    # Absent is "not reported", never "free". A large share of real runs carry
+    # no header even where the cost is known server side, so `None` here says
+    # nothing at all about what the call cost — and must not be normalised to a
+    # zero, which would report an unknown cost as a known one.
+    assert _detailed({}).credits_used is None
+
+
+def test_run_detailed_keeps_a_reported_zero_distinguishable_from_an_absent_one() -> None:
+    """``0`` is a real reported cost and must not collapse into "not reported".
+
+    A run Router priced at zero -- a replay, a model that costs nothing -- is a
+    *known* cost, and reporting it as unknown is the failure this pins. The
+    string representation is what keeps the two apart cheaply: ``"0"`` is a
+    non-empty string, so even the sloppy ``if result.credits_used:`` test
+    happens to hold. That is luck, not a contract -- it stops holding the
+    moment a caller parses to ``Decimal("0")`` for their own arithmetic, which
+    is exactly what the docstring tells them to do -- so the rule the SDK
+    documents is presence, and this asserts presence.
+    """
+    reported_zero = _detailed({"X-Comfy-Credits-Used": "0"}).credits_used
+    not_reported = _detailed({}).credits_used
+    assert reported_zero == "0"
+    assert reported_zero is not None
+    assert not_reported is None
+    # The two must be distinguishable by the documented test, not merely unequal.
+    assert (reported_zero is not None) != (not_reported is not None)
+
+
+def test_run_detailed_carries_the_credits_header_off_a_real_response(server) -> None:
+    """The unit stubs hand back a plain dict; a real run hands back httpx.Headers.
+
+    Worth its own pass over the wire: the lift reads one exact header name off
+    whatever ``post_model_run`` returned, and a stub dict would answer the same
+    way whether or not the name survives a real HTTP round trip.
+    """
+    server.state.model_run_response_headers = {"X-Comfy-Credits-Used": "1.25"}
+    with Comfy(retry=NO_RETRY) as client:
+        assert client.models.run_detailed(MODEL, ARGS).credits_used == "1.25"
+
+
+async def test_async_run_detailed_carries_the_credits_header_too(server) -> None:
+    # Both namespaces build their result through the same `_run_result`, but
+    # the async client reaches it down its own transport — so the parity is
+    # asserted rather than assumed.
+    server.state.model_run_response_headers = {"X-Comfy-Credits-Used": "1.25"}
+    async with AsyncComfy(retry=NO_RETRY) as client:
+        got = await client.models.run_detailed(MODEL, ARGS)
+    assert got.credits_used == "1.25"
+
+
+def test_credits_used_is_optional_so_the_public_shape_stays_constructible() -> None:
+    """`RouterRunResult` is public and re-exported, so this had to stay additive.
+
+    A field with no default turns into a required constructor argument, and
+    every out-of-tree fake, fixture or adapter that builds the result from the
+    five fields it had before would start raising `TypeError` — a breaking
+    change filed under "Added".
+    """
+    built = RouterRunResult(
+        output={"ok": True},
+        serving_provider=None,
+        dropped_params=None,
+        replayed=False,
+        request_id=None,
+    )
+    assert built.credits_used is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",  # header sent empty
+        "   ",  # whitespace only
+        "1.25, 1.25",  # repeated header, joined by httpx.Headers.get
+        "NaN",  # Decimal accepts it silently, then poisons every comparison
+        "Infinity",
+        "-Infinity",
+        "not a number",
+    ],
+)
+def test_run_detailed_reports_an_unusable_credits_value_as_not_reported(raw: str) -> None:
+    """A value that cannot be parsed must not pass the presence test.
+
+    The field documents a two-step contract — branch on presence, then parse to
+    `Decimal` — and each of these clears step one only to raise
+    `InvalidOperation` (or, for the non-finite pair, to parse and then wreck
+    the arithmetic) in step two. "Reported" is made to mean "reportable".
+    """
+    assert _detailed({"X-Comfy-Credits-Used": raw}).credits_used is None
+
+
+def test_run_detailed_hands_a_usable_credits_value_over_untouched() -> None:
+    # Normalising the unusable cases must not reformat the usable ones: the
+    # digits the server sent are the point, so nothing is re-rendered through
+    # Decimal on the way out.
+    for raw in ("0", "0.00", "0.42", "1.25", "12"):
+        assert _detailed({"X-Comfy-Credits-Used": raw}).credits_used == raw
+    # Surrounding whitespace is trimmed rather than treated as unusable.
+    assert _detailed({"X-Comfy-Credits-Used": " 1.25 "}).credits_used == "1.25"
+
+
+def test_an_ordinary_unstamped_run_over_the_wire_reports_no_credits(server) -> None:
+    # The server stamps nothing, which is the common case today. Nothing in the
+    # lift may invent a value for it.
+    with Comfy(retry=NO_RETRY) as client:
+        assert client.models.run_detailed(MODEL, ARGS).credits_used is None

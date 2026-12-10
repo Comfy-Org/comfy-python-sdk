@@ -39,15 +39,18 @@ differences follow from the surface rather than from taste:
 from __future__ import annotations
 
 import asyncio
+import math
+import re
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from typing import Any
 
 import httpx
 
 from comfy_low.errors import ApiError
-from comfy_low.transport import AsyncComfyLow, ComfyLow, parse_request_id
+from comfy_low.transport import AsyncComfyLow, BinaryResult, ComfyLow, parse_request_id
 
 from . import _core
 from .exceptions import ComfyError, translating
@@ -85,6 +88,10 @@ _MAX_PACE = 60
 #: without the floor the last poll before a deadline would be a certain
 #: transport failure rather than an answer.
 _MIN_HTTP_TIMEOUT = 1.0
+
+#: "No HTTP timeout of its own: use the client's." Distinct from ``None``, which
+#: is a caller's explicit "no limit" and has to reach the request as that.
+_INHERIT_TIMEOUT: Any = object()
 
 #: HTTP timeout, in seconds, for the best-effort cleanup cancel ``subscribe``
 #: issues after its own timeout -- see ``RequestHandle._cancel_best_effort``.
@@ -137,6 +144,126 @@ class QueueUpdate:
         return (
             f"QueueUpdate(request_id={self.request_id!r}, status={self.status!r}{position}{error})"
         )
+
+
+#: The ``source`` values that carry a figure. Anything else -- ``unknown`` or a
+#: value added server side after this SDK version -- is read as no figure,
+#: which is the spec's own rule for the field.
+_QUOTED_SOURCES = ("exact", "estimated", "free")
+
+#: A money string as the spec writes one: a plain non-negative decimal. Any
+#: other string -- blank, ``NaN``, ``-1``, ``1e9`` -- is no figure, so a caller
+#: can always hand :attr:`CostEstimate.amount` to ``Decimal``.
+_DECIMAL_AMOUNT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+
+
+@dataclass(frozen=True)
+class CostEstimate:
+    """Router's pre-flight cost quote for one queued request.
+
+    Read from the ``estimate`` object on the queued submit's ``201`` body and
+    exposed as :attr:`RequestHandle.estimate`. It is priced before dispatch, in
+    US dollars, at Comfy's standard **list price** -- or, for a model billed
+    the cost its vendor reports, estimated from the vendor's published price
+    list. It does not reflect negotiated or customer-specific rates, and it is
+    not the final charge: the settled charge in the workspace's usage and
+    billing records is what is paid.
+
+    ``source`` is an **open string** and says how much to trust the figure:
+    ``exact`` carries :attr:`amount` (exact *at list price*, not the
+    workspace's charge); ``free`` carries an :attr:`amount` of ``"0"``, because
+    the rate card prices the request at zero; ``estimated`` carries
+    :attr:`min_amount` and :attr:`max_amount` and no :attr:`amount`;
+    ``unknown`` carries neither, and a :attr:`reason`. Any other value is read
+    as ``unknown`` (:attr:`is_unknown`), as the spec directs, and its figures
+    are dropped (they stay in :attr:`raw`). Only :attr:`is_free` means free --
+    an absent :attr:`amount` never does. Each ``source`` keeps only the figures
+    it promises -- an ``estimated`` quote never carries an :attr:`amount`, an
+    ``exact`` one never carries bounds -- and those are always present: an
+    ``exact`` or ``free`` quote whose :attr:`amount`, or an ``estimated`` one
+    whose bounds, cannot be read is no quote at all, and so is a ``free`` quote
+    any of whose figures is non-zero.
+
+    Money is the server's decimal **string**, kept verbatim and never coerced
+    to a float, so ``"0.04"`` stays exactly ``"0.04"``; the ``*_cents`` and
+    :attr:`credits` fields are the server's numbers for arithmetic.
+
+    It is **not a price lock**: the run is charged at the rates in force when
+    it is rated, not at :attr:`pricing_as_of`.
+    """
+
+    #: ``exact`` | ``estimated`` | ``free`` | ``unknown``, verbatim — and
+    #: possibly a value this SDK version has never heard of. Branch on
+    #: :attr:`is_exact`, :attr:`is_estimated`, :attr:`is_free` and
+    #: :attr:`is_unknown` rather than comparing.
+    source: str
+    #: Always ``USD`` today.
+    currency: str
+    #: The provider leg the quote is for — on a queued submit, the leg that runs.
+    provider: str
+    #: The canonical ``{provider}/{model}`` id the quote is for.
+    model: str
+    #: When the rate card the quote was priced from was fetched (or, when no
+    #: card was read, when the quote was answered), as the server's string.
+    pricing_as_of: str
+    #: Dollars as a decimal string. Present only when ``source`` is ``exact``
+    #: or ``free`` (where it is ``"0"``).
+    amount: str | None = None
+    #: The lower bound in dollars as a decimal string; ``estimated`` only.
+    min_amount: str | None = None
+    #: The upper bound in dollars as a decimal string; ``estimated`` only.
+    max_amount: str | None = None
+    #: :attr:`amount` in US cents, unrounded.
+    amount_cents: float | None = None
+    #: :attr:`min_amount` in US cents, unrounded.
+    min_amount_cents: float | None = None
+    #: :attr:`max_amount` in US cents.
+    max_amount_cents: float | None = None
+    #: :attr:`amount` in Comfy credits, rounded to two decimals.
+    credits: float | None = None
+    #: Why no figure could be given — present only when ``source`` is
+    #: ``unknown``: ``not_quotable``, ``unpriced_model``, ``byok`` or
+    #: ``pricing_unavailable``, and an open string like :attr:`source`.
+    reason: str | None = None
+    #: The decoded ``estimate`` object, unmodified — the escape hatch for a
+    #: field this dataclass does not model yet. Left out of the hash, so a
+    #: quote stays hashable like the frozen value it is.
+    raw: Mapping[str, Any] = field(default_factory=dict, hash=False)
+
+    @property
+    def is_exact(self) -> bool:
+        """Whether the quote is a single figure, in :attr:`amount`."""
+        return self.source == "exact"
+
+    @property
+    def is_estimated(self) -> bool:
+        """Whether the quote is a range, in :attr:`min_amount` / :attr:`max_amount`."""
+        return self.source == "estimated"
+
+    @property
+    def is_free(self) -> bool:
+        """Whether the rate card prices the request at zero — a known zero
+        :attr:`amount`, as opposed to :attr:`is_unknown`'s absent one."""
+        return self.source == "free"
+
+    @property
+    def is_unknown(self) -> bool:
+        """Whether the quote carries no figure — ``unknown``, or any unrecognised
+        ``source``."""
+        return self.source not in _QUOTED_SOURCES
+
+    def __repr__(self) -> str:
+        amounts = "".join(
+            f", {name}={value!r}"
+            for name, value in (
+                ("amount", self.amount),
+                ("min_amount", self.min_amount),
+                ("max_amount", self.max_amount),
+                ("reason", self.reason),
+            )
+            if value is not None
+        )
+        return f"CostEstimate(source={self.source!r}{amounts})"
 
 
 def _retry_after_seconds(headers: httpx.Headers) -> int | None:
@@ -247,6 +374,104 @@ def _request_id_of(payload: Any) -> str:
             f"the queue named a request_id that cannot address a route: {exc}",
             code="invalid_response",
         ) from exc
+
+
+def _estimate_of(payload: Any) -> CostEstimate | None:
+    """The cost quote a submit response carries, or ``None``.
+
+    Never raises: by the time this runs the submit has succeeded and the
+    request is queued, so a quote that is absent or malformed is "no quote",
+    not a failure of the call. An optional field of the wrong type is left
+    ``None`` rather than coerced, and a missing or mistyped required field
+    drops the whole quote — a half-read quote is worse than none.
+    """
+    if not isinstance(payload, Mapping):
+        return None
+    estimate = payload.get("estimate")
+    if not isinstance(estimate, Mapping):
+        return None
+
+    def text(name: str) -> str | None:
+        value = estimate.get(name)
+        return value if isinstance(value, str) and value.strip() else None
+
+    def money(name: str) -> str | None:
+        value = estimate.get(name)
+        if isinstance(value, str) and _DECIMAL_AMOUNT.fullmatch(value):
+            return value
+        return None
+
+    def number(name: str) -> float | None:
+        value = estimate.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            result = float(value)
+        except OverflowError:  # an integer too large for a float is no figure
+            return None
+        # NaN slips past every comparison a spend guard makes, and a negative
+        # charge is no figure either.
+        return result if math.isfinite(result) and result >= 0 else None
+
+    source = text("source")
+    currency = text("currency")
+    provider = text("provider")
+    model = text("model")
+    pricing_as_of = text("pricing_as_of")
+    if (
+        source is None
+        or currency is None
+        or provider is None
+        or model is None
+        or pricing_as_of is None
+    ):
+        return None
+    base = CostEstimate(
+        source=source,
+        currency=currency,
+        provider=provider,
+        model=model,
+        pricing_as_of=pricing_as_of,
+        raw=dict(estimate),
+    )
+    if source not in _QUOTED_SOURCES:
+        # Read as `unknown`, which carries no figure whatever else arrived.
+        return replace(base, reason=text("reason"))
+    # Each source keeps only the figures it promises; anything else it arrived
+    # with stays in `raw`, so an `estimated` quote can never be read as exact.
+    if source == "estimated":
+        min_amount, max_amount = money("min_amount"), money("max_amount")
+        if min_amount is None or max_amount is None:
+            return None
+        # Both already match `_DECIMAL_AMOUNT`, so `Decimal` cannot raise; a
+        # reversed range is a quote nobody can act on.
+        if Decimal(min_amount) > Decimal(max_amount):
+            return None
+        return replace(
+            base,
+            min_amount=min_amount,
+            max_amount=max_amount,
+            min_amount_cents=number("min_amount_cents"),
+            max_amount_cents=number("max_amount_cents"),
+        )
+    amount = money("amount")
+    if amount is None:
+        return None
+    # A `free` quote that names a non-zero price in any of its three figures
+    # contradicts itself, and reading any one of them would be a guess. The
+    # cents and credits are checked as they arrived: `number` reads a negative,
+    # non-finite or wrong-typed figure as absent, and an absent figure must not
+    # pass for a zero one.
+    amount_cents, credits = number("amount_cents"), number("credits")
+    if source == "free" and (
+        Decimal(amount) != 0
+        or any(
+            estimate.get(name) is not None and figure != 0
+            for name, figure in (("amount_cents", amount_cents), ("credits", credits))
+        )
+    ):
+        return None
+    return replace(base, amount=amount, amount_cents=amount_cents, credits=credits)
 
 
 def _raise_for_completion(payload: Any, *, request_id: str, envelope_only: bool = False) -> None:
@@ -361,14 +586,16 @@ def _bounded(policy: RetryPolicy, budget: float | None) -> RetryPolicy:
     )
 
 
-def _http_timeout(budget: float | None) -> dict[str, Any]:
+def _http_timeout(budget: float | None, fallback: Any = _INHERIT_TIMEOUT) -> dict[str, Any]:
     """Keyword arguments bounding one low-level call's HTTP timeout by ``budget``.
 
-    Empty when there is no budget, so the client's own timeout applies. Floored
-    at :data:`_MIN_HTTP_TIMEOUT` for the reason given there.
+    With no budget, ``fallback`` applies -- ``None`` included, which is an
+    explicit "no limit" -- unless it is :data:`_INHERIT_TIMEOUT`, when the
+    client's own timeout does. A budget is floored at
+    :data:`_MIN_HTTP_TIMEOUT` for the reason given there.
     """
     if budget is None:
-        return {}
+        return {} if fallback is _INHERIT_TIMEOUT else {"timeout": fallback}
     return {"timeout": max(budget, _MIN_HTTP_TIMEOUT)}
 
 
@@ -378,6 +605,15 @@ class _RequestHandleBase:
     _model: str
     _request_id: str
     _retry: RetryPolicy
+    _estimate: CostEstimate | None
+    _dropped_params: tuple[str, ...] | None
+    #: The per-request HTTP timeout a poll or result fetch uses when it has no
+    #: budget of its own. :data:`_INHERIT_TIMEOUT` -- every handle a caller
+    #: builds -- is the client's timeout; ``models.run`` following a ``202``
+    #: handoff sets the run's own ``timeout`` here (``None``, no limit,
+    #: included), so each read keeps the limits the run was called with rather
+    #: than falling back to the client's.
+    _request_timeout: Any = _INHERIT_TIMEOUT
 
     @property
     def model(self) -> str:
@@ -394,8 +630,52 @@ class _RequestHandleBase:
         """The server-minted id for this request — all a rehydration needs."""
         return self._request_id
 
+    @property
+    def estimate(self) -> CostEstimate | None:
+        """Router's pre-flight cost quote for this request, or ``None``.
+
+        ``None`` means **no quote is available — never "no charge"**. It is
+        ``None`` when the estimate is not enabled for the caller; when the
+        submit was answered by an idempotent replay (``Idempotent-Replayed:
+        true``), because the original quote is not stored — and the SDK's own
+        transport-level retry inside one ``submit`` can be answered by such a
+        replay; and always on a handle rebuilt with ``client.models.handle``.
+
+        Branch on ``is not None``; when a quote is present,
+        :attr:`CostEstimate.source` says how much to trust the figure. It is a
+        list-price quote, not the workspace's final charge (the settled usage
+        and billing records are), and not a price lock: the run is charged at
+        the rates in force when rated.
+        """
+        return self._estimate
+
+    @property
+    def dropped_params(self) -> tuple[str, ...] | None:
+        """Router's disclosure of what translation could not carry, or ``None``.
+
+        Read from ``X-Comfy-Router-Dropped-Params`` on the submit's own
+        response; entries name dropped native fields and why, as
+        :attr:`~comfy_sdk.RouterRunResult.dropped_params` does for a run. Like
+        it, the disclosure is bounded in size, so it may not be a complete list:
+        an entry may be cut (it ends in ``…``) or stand for several fields, and
+        a final entry may state how many were left out, a lower bound on the
+        fields affected.
+
+        On a handle ``client.models.submit`` returned, ``None`` means no
+        translation ran or it dropped nothing. The queue's status and result
+        responses do not carry the header, so it is always ``None``, meaning
+        "not disclosed", on a handle rebuilt with ``client.models.handle``. A
+        same-key replay of the submit carries the original's value, unlike
+        :attr:`estimate`.
+        """
+        return self._dropped_params
+
     def __repr__(self) -> str:
-        return f"{type(self).__name__}(model={self._model!r}, request_id={self._request_id!r})"
+        estimate = "" if self._estimate is None else f", estimate={self._estimate.source!r}"
+        return (
+            f"{type(self).__name__}(model={self._model!r}, "
+            f"request_id={self._request_id!r}{estimate})"
+        )
 
 
 class RequestHandle(_RequestHandleBase):
@@ -403,7 +683,10 @@ class RequestHandle(_RequestHandleBase):
 
     Built by ``client.models.submit`` and by ``client.models.handle``; there is
     nothing to construct by hand, and nothing in it that a second process
-    cannot rebuild from :attr:`model` and :attr:`request_id`.
+    cannot rebuild from :attr:`model` and :attr:`request_id` -- except
+    :attr:`estimate` and :attr:`dropped_params`, which arrive only on the
+    submit's response. Keep them alongside the two ids if a later process needs
+    them.
     """
 
     def __init__(
@@ -412,11 +695,16 @@ class RequestHandle(_RequestHandleBase):
         model: str,
         request_id: str,
         retry: RetryPolicy = DEFAULT_RETRY,
+        *,
+        estimate: CostEstimate | None = None,
+        dropped_params: tuple[str, ...] | None = None,
     ) -> None:
         self._low = low
         self._model = model
         self._request_id = request_id
         self._retry = retry
+        self._estimate = estimate
+        self._dropped_params = dropped_params
 
     # -- polling (authoritative) ------------------------------------------
     def status(self) -> QueueUpdate:
@@ -440,7 +728,7 @@ class RequestHandle(_RequestHandleBase):
         with translating():
             payload, headers = self._call(
                 lambda: self._low.get_model_request_status(
-                    self._model, self._request_id, **_http_timeout(budget)
+                    self._model, self._request_id, **_http_timeout(budget, self._request_timeout)
                 ),
                 budget=budget,
             )
@@ -489,18 +777,19 @@ class RequestHandle(_RequestHandleBase):
             delay = _pace(update, backoff)
             time.sleep(delay if remaining is None else min(delay, remaining))
 
-    def get(self, timeout: float | None = None) -> dict[str, Any]:
+    def get(self, timeout: float | None = None) -> dict[str, Any] | BinaryResult:
         """Wait for the request to complete and return the provider's payload.
 
-        The result is the partner model's own output, decoded from JSON and
-        handed back as-is — the same value ``models.run`` returns for the same
-        model and arguments, under the same ``dict[str, Any]`` annotation. That
-        annotation is the contract: every model Router serves answers with a
-        JSON object. A partner whose native output were an array or a bare
-        value would still be handed back unchanged rather than rejected, since
-        the payload is the partner's and not this SDK's to reshape — but that
-        is robustness against an off-contract payload, not a second supported
-        return type.
+        The result is a ``dict`` for a model whose partner answers JSON and a
+        :class:`~comfy_sdk.BinaryResult` for one whose partner answers a
+        generation directly as bytes — the same ``dict | BinaryResult`` branch
+        ``models.run`` returns for the same model and arguments, since this
+        route's ``200`` declares the identical ``application/json`` / ``*/*``
+        pair. A partner's JSON output that is an array or a bare value rather
+        than an object is still handed back unchanged rather than rejected,
+        since the payload is the partner's and not this SDK's to reshape — but
+        that is robustness against an off-contract payload, not a third
+        supported return type.
 
         Raises the typed router exception
         (:mod:`comfy_sdk.router_exceptions`) when the completion carries an
@@ -512,12 +801,21 @@ class RequestHandle(_RequestHandleBase):
         Calling it on a request that has already completed is one status poll
         and one fetch, so collecting a result twice — or from a second process
         — costs no more than the first time.
+        That holds only while the server still stores the result: once it has
+        aged out, the fetch raises
+        :class:`~comfy_sdk.router_exceptions.ResultExpired`, which is permanent
+        for that request — submit a new one to run the model again. Under a
+        zero-data-retention workspace the result is removed shortly after the
+        first collect, so a second collect is not safe to rely on there: keep
+        the result you got the first time.
         """
         deadline = None if timeout is None else _now() + timeout
         completion = _last(self.iter_events(timeout=timeout))
         return self._collect(completion, budget=_remaining(deadline))
 
-    def _collect(self, completion: QueueUpdate, *, budget: float | None = None) -> dict[str, Any]:
+    def _collect(
+        self, completion: QueueUpdate, *, budget: float | None = None
+    ) -> dict[str, Any] | BinaryResult:
         """Turn an observed completion into a result, or into the typed error.
 
         Split out of :meth:`get` so ``models.subscribe`` — which has already
@@ -526,19 +824,31 @@ class RequestHandle(_RequestHandleBase):
         ``budget`` is what is left of the caller's deadline, and bounds the
         fetch the way :meth:`_status` bounds a poll.
         """
+        return self._collect_with_headers(completion, budget=budget)[0]
+
+    def _collect_with_headers(
+        self, completion: QueueUpdate, *, budget: float | None = None
+    ) -> tuple[dict[str, Any] | BinaryResult, httpx.Headers]:
+        """:meth:`_collect`, plus the result fetch's response headers.
+
+        For ``models.run_detailed`` following a ``202`` handoff, whose
+        :class:`~comfy_sdk.models.RouterRunResult` is read off the headers of
+        the response that carried the output.
+        """
         _raise_for_completion(completion.raw, request_id=self._request_id)
         with translating():
-            payload, _headers = self._call(
+            payload, headers = self._call(
                 lambda: self._low.get_model_request_result(
-                    self._model, self._request_id, **_http_timeout(budget)
+                    self._model, self._request_id, **_http_timeout(budget, self._request_timeout)
                 ),
                 budget=budget,
             )
         # Checked again on the result body: which of the two responses carries
         # the `error_type` is the server's choice, and reading only one of them
-        # is how a failure gets returned as a result.
+        # is how a failure gets returned as a result. A `BinaryResult` is not a
+        # `Mapping` and so never carries one -- it is bytes, not an envelope.
         _raise_for_completion(payload, request_id=self._request_id, envelope_only=True)
-        return payload
+        return payload, headers
 
     def cancel(self) -> QueueUpdate:
         """Ask the server to cancel this request.
@@ -576,11 +886,11 @@ class RequestHandle(_RequestHandleBase):
 
     def _call(
         self,
-        send: Callable[[], tuple[dict[str, Any], httpx.Headers]],
+        send: Callable[[], tuple[dict[str, Any] | BinaryResult, httpx.Headers]],
         *,
         budget: float | None = None,
         policy: RetryPolicy | None = None,
-    ) -> tuple[dict[str, Any], httpx.Headers]:
+    ) -> tuple[dict[str, Any] | BinaryResult, httpx.Headers]:
         """Run one queue call under the client's retry policy.
 
         The same ``Retrier`` ``models.run`` uses, constructed per call because
@@ -612,11 +922,16 @@ class AsyncRequestHandle(_RequestHandleBase):
         model: str,
         request_id: str,
         retry: RetryPolicy = DEFAULT_RETRY,
+        *,
+        estimate: CostEstimate | None = None,
+        dropped_params: tuple[str, ...] | None = None,
     ) -> None:
         self._low = low
         self._model = model
         self._request_id = request_id
         self._retry = retry
+        self._estimate = estimate
+        self._dropped_params = dropped_params
 
     async def status(self) -> QueueUpdate:
         """Awaitable :meth:`RequestHandle.status` — one authoritative poll."""
@@ -627,7 +942,7 @@ class AsyncRequestHandle(_RequestHandleBase):
         with translating():
             payload, headers = await self._call(
                 lambda: self._low.get_model_request_status(
-                    self._model, self._request_id, **_http_timeout(budget)
+                    self._model, self._request_id, **_http_timeout(budget, self._request_timeout)
                 ),
                 budget=budget,
             )
@@ -654,7 +969,7 @@ class AsyncRequestHandle(_RequestHandleBase):
             delay = _pace(update, backoff)
             await asyncio.sleep(delay if remaining is None else min(delay, remaining))
 
-    async def get(self, timeout: float | None = None) -> dict[str, Any]:
+    async def get(self, timeout: float | None = None) -> dict[str, Any] | BinaryResult:
         """Async :meth:`RequestHandle.get` — wait, then collect or raise."""
         deadline = None if timeout is None else _now() + timeout
         completion: QueueUpdate | None = None
@@ -664,18 +979,24 @@ class AsyncRequestHandle(_RequestHandleBase):
 
     async def _collect(
         self, completion: QueueUpdate, *, budget: float | None = None
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | BinaryResult:
         """Async :meth:`RequestHandle._collect`."""
+        return (await self._collect_with_headers(completion, budget=budget))[0]
+
+    async def _collect_with_headers(
+        self, completion: QueueUpdate, *, budget: float | None = None
+    ) -> tuple[dict[str, Any] | BinaryResult, httpx.Headers]:
+        """Async :meth:`RequestHandle._collect_with_headers`."""
         _raise_for_completion(completion.raw, request_id=self._request_id)
         with translating():
-            payload, _headers = await self._call(
+            payload, headers = await self._call(
                 lambda: self._low.get_model_request_result(
-                    self._model, self._request_id, **_http_timeout(budget)
+                    self._model, self._request_id, **_http_timeout(budget, self._request_timeout)
                 ),
                 budget=budget,
             )
         _raise_for_completion(payload, request_id=self._request_id, envelope_only=True)
-        return payload
+        return payload, headers
 
     async def cancel(self) -> QueueUpdate:
         """Async :meth:`RequestHandle.cancel` — a request, not a guarantee."""
@@ -697,11 +1018,11 @@ class AsyncRequestHandle(_RequestHandleBase):
 
     async def _call(
         self,
-        send: Callable[[], Awaitable[tuple[dict[str, Any], httpx.Headers]]],
+        send: Callable[[], Awaitable[tuple[dict[str, Any] | BinaryResult, httpx.Headers]]],
         *,
         budget: float | None = None,
         policy: RetryPolicy | None = None,
-    ) -> tuple[dict[str, Any], httpx.Headers]:
+    ) -> tuple[dict[str, Any] | BinaryResult, httpx.Headers]:
         """Async :meth:`RequestHandle._call` — one queue call under the retry policy."""
         retrier = Retrier(_bounded(policy or self._retry, budget), now=_now)
         while True:
@@ -714,4 +1035,4 @@ class AsyncRequestHandle(_RequestHandleBase):
                 await asyncio.sleep(delay)
 
 
-__all__ = ["COMPLETED", "AsyncRequestHandle", "QueueUpdate", "RequestHandle"]
+__all__ = ["COMPLETED", "AsyncRequestHandle", "CostEstimate", "QueueUpdate", "RequestHandle"]
