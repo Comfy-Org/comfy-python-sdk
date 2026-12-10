@@ -457,7 +457,7 @@ from comfy_sdk import Comfy
 client = Comfy(project_id="p-...")                  # default for this client
 
 wf = client.workflows.from_file("workflow_api.json")
-photo = client.assets.from_file("photo.png", project_id="p-other")  # this asset only
+photo = client.assets.from_file("photo.png")       # uploaded into the job's project
 wf.set_input("10", "image", photo)
 
 job = client.run(wf, project_id="p-render")         # this job only
@@ -466,8 +466,14 @@ job = client.run(wf, project_id="p-render")         # this job only
 - A per-call `project_id` wins over the client default. `None` or an empty
   string (`""`) counts as unset, so the call falls back to the client default,
   and with no default to the workspace's default project.
-- An asset handle's own `project_id` wins over the `submit`/`run` project, which
-  wins over the client default. A handle belongs to the project it was
+- An asset handle's own `project_id` must match the job's project (the
+  `submit`/`run` project, else the client default): a job reads only assets in
+  its own project, so a mismatch raises `ValueError` (`asset_project_mismatch`)
+  before any request, for every handle in the workflow before any is uploaded.
+  The SDK does not know the workspace default project's id, so a handle with
+  its own `project_id` is refused when the job names no project; name the
+  project on the `submit`/`run` (or the client) too. A handle without its own
+  project uses the job's. A handle belongs to the project it was
   committed into, or first tried to upload into: using it in a different
   project raises `ValueError` (`asset_project_mismatch`) without uploading, so
   create a new handle for each project.

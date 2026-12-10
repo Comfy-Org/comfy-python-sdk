@@ -363,6 +363,8 @@ class Comfy:
         """Commit every embedded asset handle and substitute ``core/ASSET`` refs."""
         handles = _core.find_asset_handles(workflow.json)
         refs: dict[int, dict[str, Any]] = {}
+        for h in handles:  # refuse a mismatch before any handle uploads
+            h._precheck_job(project_id)
         for h in handles:
             asset_id = h._commit(project_id, placing=True)
             refs[id(h)] = _core.asset_reference(asset_id, hash=h._hash, file_path=h._file_path)
@@ -425,7 +427,8 @@ class Comfy:
 
         ``project_id`` (preview) creates the job in that project instead of
         the client's default; asset handles in the workflow that name no
-        project of their own are uploaded there too. An id that is not 1-128
+        project of their own are uploaded there too, and one naming another
+        project raises ``ValueError``. An id that is not 1-128
         visible ASCII characters raises ``ValueError`` before any request.
         """
         _guard_ui_format(workflow)
@@ -614,6 +617,8 @@ class AsyncComfy:
     async def _materialize(self, workflow: Workflow, project_id: str | None) -> dict[str, Any]:
         handles = _core.find_asset_handles(workflow.json)
         refs: dict[int, dict[str, Any]] = {}
+        for h in handles:
+            h._precheck_job(project_id)
         for h in handles:
             asset_id = await h._commit(project_id, placing=True)
             refs[id(h)] = _core.asset_reference(asset_id, hash=h._hash, file_path=h._file_path)

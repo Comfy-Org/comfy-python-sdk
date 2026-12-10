@@ -135,11 +135,78 @@ def test_asset_project_precedence(server) -> None:
         wf = client.workflows.from_json(
             {"1": {"class_type": "LoadImage", "inputs": {"a": own, "b": inherits}}}
         )
-        client.submit(wf, project_id="p-call")
+        client.submit(wf, project_id="p-asset")
     by_route = [(m, p, v) for (m, p, v) in server.state.project_headers if "/assets" in p]
     # from-hash probe + upload for each handle, in workflow order.
-    assert [v for (_, _, v) in by_route] == ["p-asset", "p-asset", "p-call", "p-call"]
-    assert _jobs_headers(server) == ["p-call"]
+    assert [v for (_, _, v) in by_route] == ["p-asset"] * 4
+    assert _jobs_headers(server) == ["p-asset"]
+
+
+@pytest.mark.parametrize(("client_default", "call"), [(None, "p-other"), (None, None)])
+def test_handle_own_project_must_match_the_job(server, client_default, call) -> None:
+    with Comfy(project_id=client_default) as client:
+        own = client.assets.from_bytes(b"one", filename="a.png", project_id="p-asset")
+        wf = client.workflows.from_json({"1": {"class_type": "LoadImage", "inputs": {"a": own}}})
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            client.submit(wf, project_id=call)
+    assert server.state.project_headers == []
+    assert server.state.submit_count == 0
+
+
+def test_handle_own_project_matches_the_client_default(server) -> None:
+    with Comfy(project_id="p-asset") as client:
+        own = client.assets.from_bytes(b"one", filename="a.png", project_id="p-asset")
+        wf = client.workflows.from_json({"1": {"class_type": "LoadImage", "inputs": {"a": own}}})
+        client.submit(wf)
+    assert _jobs_headers(server) == ["p-asset"]
+
+
+def test_a_later_mismatched_handle_stops_earlier_uploads(server) -> None:
+    with Comfy() as client:
+        first = client.assets.from_bytes(b"one", filename="a.png")
+        other = client.assets.from_bytes(b"two", filename="b.png", project_id="p-other")
+        wf = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"a": first, "b": other}}}
+        )
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            client.submit(wf, project_id="p-job")
+        assert server.state.project_headers == []
+        assert first.id is None
+        lone = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"a": first}}}
+        )
+        client.submit(lone, project_id="p-job")  # unbound, so it can still go there
+    assert _jobs_headers(server) == ["p-job"]
+
+
+async def test_async_a_later_mismatched_handle_stops_earlier_uploads(server) -> None:
+    async with AsyncComfy() as client:
+        first = client.assets.from_bytes(b"one", filename="a.png")
+        other = client.assets.from_bytes(b"two", filename="b.png", project_id="p-other")
+        wf = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"a": first, "b": other}}}
+        )
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            await client.submit(wf, project_id="p-job")
+        assert server.state.project_headers == []
+        assert first.id is None
+        lone = client.workflows.from_json(
+            {"1": {"class_type": "LoadImage", "inputs": {"a": first}}}
+        )
+        await client.submit(lone, project_id="p-job")
+    assert _jobs_headers(server) == ["p-job"]
+
+
+async def test_async_handle_own_project_must_match_the_job(server) -> None:
+    async with AsyncComfy() as client:
+        own = client.assets.from_bytes(b"one", filename="a.png", project_id="p-asset")
+        wf = client.workflows.from_json({"1": {"class_type": "LoadImage", "inputs": {"a": own}}})
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            await client.submit(wf, project_id="p-other")
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            await client.submit(wf)
+        await client.submit(wf, project_id="p-asset")
+    assert _jobs_headers(server) == ["p-asset"]
 
 
 def test_asset_commit_outside_submit_uses_handle_then_default(server) -> None:
@@ -376,7 +443,8 @@ async def test_async_committed_handle_refuses_another_project(server) -> None:
         wf = client.workflows.from_json(
             {"1": {"class_type": "LoadImage", "inputs": {"image": handle}}}
         )
-        await client.submit(wf, project_id="p-b")  # the handle's own project still wins
+        with pytest.raises(ValueError, match="asset_project_mismatch"):
+            await client.submit(wf, project_id="p-b")  # its own project is not the job's
         other = client.assets.from_bytes(b"y")
         await other.commit()
         wf2 = client.workflows.from_json(
