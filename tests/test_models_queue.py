@@ -21,6 +21,7 @@ What each group here is for:
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from typing import Any
 
@@ -33,9 +34,9 @@ from comfy_low.transport import (
     _MODEL_REQUESTS_PATH_TEMPLATE,
     _MODEL_RUN_PATH_TEMPLATE,
 )
-from comfy_sdk import AsyncComfy, Comfy, QueueUpdate
+from comfy_sdk import AsyncComfy, BinaryResult, Comfy, QueueUpdate
 from comfy_sdk.exceptions import ComfyError
-from comfy_sdk.model_requests import COMPLETED, AsyncRequestHandle, RequestHandle
+from comfy_sdk.model_requests import COMPLETED, AsyncRequestHandle, CostEstimate, RequestHandle
 from comfy_sdk.retry import NO_RETRY
 from comfy_sdk.router_exceptions import (
     ContentPolicyViolation,
@@ -46,6 +47,16 @@ from comfy_sdk.router_exceptions import (
 
 MODEL = "acme/fast-sdxl"
 ARGS = {"prompt": "a red bicycle"}
+EXACT_ESTIMATE = {
+    "source": "exact",
+    "currency": "USD",
+    "amount": "0.04",
+    "amount_cents": 4.0,
+    "credits": 8.44,
+    "provider": "acme",
+    "model": MODEL,
+    "pricing_as_of": "2026-10-09T00:00:00Z",
+}
 
 
 @pytest.fixture
@@ -84,6 +95,272 @@ def test_submit_posts_to_the_requests_route_under_the_model_id(server, fast_poll
         "acme",
         "fast-sdxl",
     )
+
+
+# --- the submit's dropped-params disclosure ---------------------------------
+
+DROPPED = "moderation (fal applies its own, non-configurable safety filtering)"
+
+
+def test_submit_exposes_dropped_params_on_the_handle(server, fast_poll) -> None:
+    # The entry carries a comma on purpose: the header is JSON, not a comma list.
+    server.state.queue_submit_dropped_params = json.dumps([DROPPED, "seed (unsupported)"])
+    with _client() as client:
+        handle = client.models.submit(MODEL, ARGS)
+        assert handle.dropped_params == (DROPPED, "seed (unsupported)")
+        # The header is on the submit's response only, so a rebuilt handle has none.
+        assert client.models.handle(MODEL, handle.request_id).dropped_params is None
+
+
+async def test_async_submit_exposes_dropped_params_on_the_handle(server, fast_poll) -> None:
+    server.state.queue_submit_dropped_params = json.dumps([DROPPED])
+    async with AsyncComfy(api_key="k") as client:
+        handle = await client.models.submit(MODEL, ARGS)
+        assert handle.dropped_params == (DROPPED,)
+        rebuilt = await client.models.handle(MODEL, handle.request_id)
+        assert rebuilt.dropped_params is None
+
+
+async def test_dropped_params_is_none_when_the_submit_sends_no_header(server, fast_poll) -> None:
+    with _client() as client:
+        assert client.models.submit(MODEL, ARGS).dropped_params is None
+    async with AsyncComfy(api_key="k") as client:
+        assert (await client.models.submit(MODEL, ARGS)).dropped_params is None
+
+
+def test_a_malformed_dropped_params_header_is_one_intact_entry(server, fast_poll) -> None:
+    server.state.queue_submit_dropped_params = "not json, at all"
+    with _client() as client:
+        assert client.models.submit(MODEL, ARGS).dropped_params == ("not json, at all",)
+
+
+# --- the submit's cost estimate ---------------------------------------------
+
+
+def _submitted_estimate() -> CostEstimate | None:
+    with _client() as client:
+        return client.models.submit(MODEL, ARGS).estimate
+
+
+def test_an_exact_estimate_is_exposed_on_the_handle(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = EXACT_ESTIMATE
+    with _client() as client:
+        handle = client.models.submit(MODEL, ARGS)
+
+    estimate = handle.estimate
+    assert estimate is not None
+    assert estimate.is_exact and not estimate.is_estimated and not estimate.is_unknown
+    # The spec's decimal string, verbatim — never coerced to a float.
+    assert estimate.amount == "0.04"
+    assert isinstance(estimate.amount, str)
+    assert estimate.amount_cents == 4.0
+    assert estimate.credits == 8.44
+    assert (estimate.currency, estimate.provider, estimate.model) == ("USD", "acme", MODEL)
+    assert estimate.pricing_as_of == "2026-10-09T00:00:00Z"
+    assert estimate.min_amount is None and estimate.reason is None
+    assert estimate.raw == EXACT_ESTIMATE
+    assert "estimate='exact'" in repr(handle)
+    assert repr(estimate) == "CostEstimate(source='exact', amount='0.04')"
+
+
+def test_an_estimated_range_carries_no_amount(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = {
+        **{k: v for k, v in EXACT_ESTIMATE.items() if k not in ("amount", "amount_cents")},
+        "source": "estimated",
+        "min_amount": "0.02",
+        "max_amount": "0.08",
+        "min_amount_cents": 2.0,
+        "max_amount_cents": 8,
+    }
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.is_estimated and not estimate.is_exact and not estimate.is_unknown
+    assert estimate.amount is None
+    assert (estimate.min_amount, estimate.max_amount) == ("0.02", "0.08")
+    assert (estimate.min_amount_cents, estimate.max_amount_cents) == (2.0, 8.0)
+
+
+def test_an_unknown_estimate_carries_a_reason_and_no_figure(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = {
+        "source": "unknown",
+        "reason": "not_quotable",
+        "currency": "USD",
+        "provider": "acme",
+        "model": MODEL,
+        "pricing_as_of": "2026-10-09T00:00:00Z",
+    }
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.is_unknown and not estimate.is_exact and not estimate.is_estimated
+    assert estimate.reason == "not_quotable"
+    assert estimate.amount is None
+
+
+def test_an_unrecognised_source_reads_as_unknown(server, fast_poll) -> None:
+    # The spec makes `source` an open string: a value added after this SDK
+    # version is read as `unknown`, and kept verbatim.
+    server.state.queue_submit_estimate = {**EXACT_ESTIMATE, "source": "something_new"}
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.source == "something_new"
+    assert estimate.is_unknown and not estimate.is_exact
+    # Read as `unknown`, so no figure — the verbatim body keeps it.
+    assert (estimate.amount, estimate.amount_cents, estimate.credits) == (None, None, None)
+    assert estimate.raw["amount"] == "0.04"
+
+
+def test_no_estimate_on_the_201_is_none(server, fast_poll) -> None:
+    with _client() as client:
+        handle = client.models.submit(MODEL, ARGS)
+    assert handle.estimate is None
+    assert "estimate" not in repr(handle)
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        "nope",
+        {"source": 5},
+        {**EXACT_ESTIMATE, "pricing_as_of": None},
+        {**EXACT_ESTIMATE, "model": "  "},
+        [EXACT_ESTIMATE],
+        # The figure `source` promises cannot be read: a half-read quote.
+        {**EXACT_ESTIMATE, "amount": 0.04},
+        {**EXACT_ESTIMATE, "amount": ""},
+        {**EXACT_ESTIMATE, "amount": "NaN"},
+        {**EXACT_ESTIMATE, "amount": "-1"},
+        {**EXACT_ESTIMATE, "amount": "1e9"},
+        {key: value for key, value in EXACT_ESTIMATE.items() if key != "amount"},
+        {**EXACT_ESTIMATE, "source": "estimated", "min_amount": "0.02"},
+        {**EXACT_ESTIMATE, "source": "estimated", "min_amount": "0.08", "max_amount": "0.02"},
+        # A bound that is negative or not a finite figure is as unreadable as
+        # a missing one, so the range goes with it.
+        {**EXACT_ESTIMATE, "source": "estimated", "min_amount": "-0.02", "max_amount": "0.08"},
+        {**EXACT_ESTIMATE, "source": "estimated", "min_amount": "0.02", "max_amount": "-0.08"},
+        {**EXACT_ESTIMATE, "source": "estimated", "min_amount": "NaN", "max_amount": "0.08"},
+        {**EXACT_ESTIMATE, "source": "estimated", "min_amount": "0.02", "max_amount": "Infinity"},
+        {**EXACT_ESTIMATE, "source": "estimated", "min_amount": 0.02, "max_amount": 0.08},
+        # A `free` quote must name its zero, and a non-zero one contradicts itself.
+        {
+            key: value
+            for key, value in {**EXACT_ESTIMATE, "source": "free"}.items()
+            if key != "amount"
+        },
+        {**EXACT_ESTIMATE, "source": "free"},
+        # ...including a zero amount beside a non-zero cents or credits figure.
+        {**EXACT_ESTIMATE, "source": "free", "amount": "0", "amount_cents": 4, "credits": 0},
+        {**EXACT_ESTIMATE, "source": "free", "amount": "0", "amount_cents": 0, "credits": 8.44},
+        # ...or one that is not a readable figure at all, which is no zero either.
+        {**EXACT_ESTIMATE, "source": "free", "amount": "0", "amount_cents": 0, "credits": -1},
+        {**EXACT_ESTIMATE, "source": "free", "amount": "0", "amount_cents": 1e400, "credits": 0},
+        {**EXACT_ESTIMATE, "source": "free", "amount": "0", "amount_cents": 10**400, "credits": 0},
+        {**EXACT_ESTIMATE, "source": "free", "amount": "0", "amount_cents": "0", "credits": 0},
+    ],
+)
+def test_a_malformed_estimate_is_no_quote_and_never_fails_the_submit(
+    server, fast_poll, malformed: Any
+) -> None:
+    server.state.queue_submit_estimate = malformed
+    with _client() as client:
+        handle = client.models.submit(MODEL, ARGS)
+    assert handle.request_id == server.state.queue_request_id
+    assert handle.estimate is None
+
+
+def test_an_estimated_range_may_be_a_single_point(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = {
+        **EXACT_ESTIMATE,
+        "source": "estimated",
+        "min_amount": "0.04",
+        "max_amount": "0.040",
+    }
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert (estimate.min_amount, estimate.max_amount) == ("0.04", "0.040")
+    # Built from an exact quote: the exact-only figures it arrived with are not
+    # an estimated quote's to carry, so they stay in `raw` alone.
+    assert (estimate.amount, estimate.amount_cents, estimate.credits) == (None, None, None)
+    assert estimate.raw["amount"] == "0.04"
+
+
+def test_an_exact_quote_carries_no_bounds(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = {
+        **EXACT_ESTIMATE,
+        "min_amount": "0.02",
+        "max_amount": "0.08",
+        "min_amount_cents": 2.0,
+        "max_amount_cents": 8.0,
+        "reason": "not_quotable",
+    }
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.is_exact and estimate.amount == "0.04"
+    assert (estimate.min_amount, estimate.max_amount) == (None, None)
+    assert (estimate.min_amount_cents, estimate.max_amount_cents) == (None, None)
+    assert estimate.reason is None
+
+
+@pytest.mark.parametrize("zero", ["0", "0.00"])
+def test_a_free_quote_is_a_known_zero_not_an_unknown(server, fast_poll, zero: str) -> None:
+    server.state.queue_submit_estimate = {
+        **EXACT_ESTIMATE,
+        "source": "free",
+        "amount": zero,
+        "amount_cents": 0,
+        "credits": 0,
+    }
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.is_free
+    assert not (estimate.is_unknown or estimate.is_exact or estimate.is_estimated)
+    assert estimate.amount == zero
+    assert (estimate.amount_cents, estimate.credits) == (0.0, 0.0)
+
+
+def test_a_mistyped_optional_estimate_field_is_left_none(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = {
+        **EXACT_ESTIMATE,
+        "amount_cents": "4",
+        "credits": True,
+    }
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.is_exact
+    assert estimate.amount == "0.04"
+    assert (estimate.amount_cents, estimate.credits) == (None, None)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -4.0, 10**400])
+def test_a_non_finite_or_negative_number_is_left_none(server, fast_poll, bad: Any) -> None:
+    # httpx decodes `NaN` / `Infinity` and `1e400`; NaN would slip past any
+    # `amount_cents > budget` guard.
+    server.state.queue_submit_estimate = {**EXACT_ESTIMATE, "amount_cents": bad, "credits": bad}
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert (estimate.amount_cents, estimate.credits) == (None, None)
+
+
+def test_an_estimate_is_hashable(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = EXACT_ESTIMATE
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate in {estimate}
+
+
+def test_a_rehydrated_handle_has_no_estimate(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = EXACT_ESTIMATE
+    with _client() as client:
+        rid = client.models.submit(MODEL, ARGS).request_id
+        assert client.models.handle(MODEL, rid).estimate is None
 
 
 def test_every_queue_route_is_addressed_by_both_ids(server, fast_poll) -> None:
@@ -186,6 +463,37 @@ def test_get_polls_to_completion_then_collects_the_result(server, fast_poll) -> 
     # Three pending polls plus the completing one; the result is fetched once.
     assert server.state.queue_status_count == 4
     assert server.state.queue_result_count == 1
+
+
+def test_get_returns_a_binary_result_for_a_non_json_completion(server, fast_poll) -> None:
+    # The queued sibling of `test_an_audio_200_returns_the_bytes_verbatim` in
+    # `tests/test_models_run_binary.py`: `getRouterModelRequestResult`'s 200
+    # declares the identical `application/json` / `*/*` branch `runRouterModel`
+    # does, so a model whose partner answers a generation directly as bytes is
+    # not a JSON document on the queued result route either. Before this,
+    # `get_model_request_result` still went through `parse_or_raise`, which
+    # calls `.json()` unconditionally and raised `invalid_response` on exactly
+    # this response -- collecting through the queue, unlike `run`, threw the
+    # generation away.
+    server.state.queue_result_binary_body = b"\xff\xfb\x90\x64" + b"\xde\xad" * 64
+    server.state.queue_result_binary_content_type = "audio/mpeg"
+    with _client() as client:
+        result = client.models.submit(MODEL, ARGS).get()
+
+    assert isinstance(result, BinaryResult)
+    assert result.content == server.state.queue_result_binary_body
+    assert result.content_type == "audio/mpeg"
+
+
+def test_subscribe_returns_a_binary_result_too(server, fast_poll) -> None:
+    server.state.queue_result_binary_body = b"binary generation"
+    server.state.queue_result_binary_content_type = "audio/wav"
+    with _client() as client:
+        result = client.models.subscribe(MODEL, ARGS)
+
+    assert isinstance(result, BinaryResult)
+    assert result.content == b"binary generation"
+    assert result.content_type == "audio/wav"
 
 
 def test_iter_events_yields_the_first_state_every_change_and_the_completion(
@@ -631,6 +939,36 @@ async def test_async_submit_and_get(server, fast_poll) -> None:
         handle = await client.models.submit(MODEL, ARGS)
         assert isinstance(handle, AsyncRequestHandle)
         assert await handle.get() == server.state.queue_result
+
+
+async def test_async_submit_exposes_an_exact_estimate(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = EXACT_ESTIMATE
+    async with AsyncComfy(api_key="comfyui-test-key") as client:
+        handle = await client.models.submit(MODEL, ARGS)
+
+    assert handle.estimate is not None
+    assert handle.estimate.is_exact
+    assert handle.estimate.amount == "0.04"
+    assert handle.estimate.raw == EXACT_ESTIMATE
+
+
+async def test_async_submit_without_an_estimate_is_none(server, fast_poll) -> None:
+    async with AsyncComfy(api_key="comfyui-test-key") as client:
+        handle = await client.models.submit(MODEL, ARGS)
+        assert handle.estimate is None
+        assert (await client.models.handle(MODEL, handle.request_id)).estimate is None
+
+
+async def test_async_get_returns_a_binary_result_too(server, fast_poll) -> None:
+    server.state.queue_result_binary_body = b"\xff\xfb\x90\x64" + b"\xde\xad" * 64
+    server.state.queue_result_binary_content_type = "audio/mpeg"
+    async with AsyncComfy(api_key="comfyui-test-key") as client:
+        handle = await client.models.submit(MODEL, ARGS)
+        result = await handle.get()
+
+    assert isinstance(result, BinaryResult)
+    assert result.content == server.state.queue_result_binary_body
+    assert result.content_type == "audio/mpeg"
 
 
 async def test_async_iter_events(server, fast_poll) -> None:

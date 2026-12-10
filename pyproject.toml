@@ -38,6 +38,9 @@ Issues = "https://github.com/Comfy-Org/comfy-python-sdk/issues"
 [project.optional-dependencies]
 # Preview.to_pil() decodes in-progress preview frames to PIL images.
 pil = ["Pillow>=10"]
+# client.realtime.connect opens a Router realtime session over a WebSocket;
+# httpx has no WebSocket support, so the upgrade needs a second library.
+realtime = ["websockets>=13"]
 # Regenerating comfy_low models from the vendored spec (codegen / CI drift check).
 # Pinned: the drift gate compares byte-for-byte, so the generator version is
 # load-bearing — an unpinned bump could reformat and flag false drift.
@@ -47,15 +50,17 @@ dev = [
     # way datamodel-code-generator already is — an unpinned ruff/mypy bump
     # otherwise silently changes what CI catches between PRs.
     "ruff~=0.15.22",
-    "mypy~=2.3.0",
+    "mypy>=2.3,<2.5",
     "pytest~=9.1.1",
-    "pytest-asyncio~=1.4.0",
+    "pytest-asyncio>=1.4,<1.6",
     # A .coverage database was already being produced locally (and committed)
     # without the tool that makes it reproducible being declared anywhere.
     "pytest-cov~=7.0",
     "datamodel-code-generator~=0.68.1",
     "Pillow>=10",
     "PyYAML>=6",
+    # tests/test_realtime.py drives client.realtime against a loopback server.
+    "websockets>=13",
 ]
 
 [build-system]

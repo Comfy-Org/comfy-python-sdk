@@ -54,6 +54,7 @@ from .exceptions import (
     BlobNotFound,
     CancelRefused,
     ComfyError,
+    FailureCategory,
     Forbidden,
     HashMismatch,
     IdempotencyKeyReuse,
@@ -64,13 +65,30 @@ from .exceptions import (
     MissingAsset,
     NotFound,
     QueueFull,
+    RateLimited,
     RouterError,
     Unauthorized,
     WorkflowFormatUi,
 )
-from .jobs import AsyncJob, Job, JobWorkflow
-from .model_requests import COMPLETED, AsyncRequestHandle, QueueUpdate, RequestHandle
+from .jobs import AsyncJob, Job, JobSummary, JobWorkflow
+from .model_requests import (
+    COMPLETED,
+    AsyncRequestHandle,
+    CostEstimate,
+    QueueUpdate,
+    RequestHandle,
+)
+from .models import BinaryResult
 from .outputs import AsyncOutput, DownloadUrl, Output
+from .projects import (
+    AsyncProjects,
+    Project,
+    ProjectList,
+    ProjectMember,
+    ProjectMemberList,
+    ProjectQuota,
+    Projects,
+)
 from .retry import DEFAULT_RETRY, NO_RETRY, RetryPolicy
 from .workflows import Workflow, WorkflowFactory
 
@@ -82,6 +100,7 @@ try:
 except PackageNotFoundError:  # running from a source tree, not installed
     __version__ = "0+unknown"
 
+from .model_catalog import AsyncModelList, CatalogModel, ModelList, ModelPage, SchemaResult
 from .models import RouterRunResult
 
 __all__ = [
@@ -95,6 +114,12 @@ __all__ = [
     "AsyncComfy",
     # model runs
     "RouterRunResult",
+    # model discovery
+    "CatalogModel",
+    "ModelList",
+    "AsyncModelList",
+    "ModelPage",
+    "SchemaResult",
     # assets / workflows / jobs / outputs
     "Asset",
     "AsyncAsset",
@@ -104,15 +129,26 @@ __all__ = [
     "WorkflowFactory",
     "Job",
     "AsyncJob",
+    "JobSummary",
     "JobWorkflow",
+    # projects (preview)
+    "Projects",
+    "AsyncProjects",
+    "Project",
+    "ProjectList",
+    "ProjectMember",
+    "ProjectMemberList",
+    "ProjectQuota",
     # queued model requests
     "RequestHandle",
     "AsyncRequestHandle",
     "QueueUpdate",
+    "CostEstimate",
     "COMPLETED",
     "Output",
     "AsyncOutput",
     "DownloadUrl",
+    "BinaryResult",
     # events
     "Event",
     "Progress",
@@ -122,6 +158,7 @@ __all__ = [
     "Log",
     # exceptions
     "ComfyError",
+    "FailureCategory",
     "JobFailed",
     "QueueFull",
     "MissingAsset",
@@ -135,9 +172,13 @@ __all__ = [
     "MissingApiKey",
     "Unauthorized",
     "Forbidden",
+    "RateLimited",
     # Comfy Router failures. `RouterError` is the base of every one of them and
-    # is lifted here because it is the broad catch a caller writes first; the
-    # per-bucket classes stay in `comfy_sdk.router_exceptions`, which is one
+    # is lifted here because it is the broad catch a caller writes first. The
+    # four buckets both surfaces spell alike (`InsufficientCredits`,
+    # `Unauthorized`, `Forbidden`, `RateLimited`) are lifted above as workflow
+    # errors that are also `RouterError`s; the Router-only per-bucket classes
+    # stay in `comfy_sdk.router_exceptions`, which is one
     # import path for the whole closed set rather than half of it here and half
     # of it there. `AlreadyCompleted` / `CancelRefused` are the cancel route's
     # refusals, which that closed set does not name.

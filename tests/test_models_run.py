@@ -665,6 +665,42 @@ def test_the_run_and_queued_paths_agree_on_one_validation_body(server) -> None:
     )
 
 
+def test_a_hostile_string_detail_reaches_the_caller_bounded_and_printable(server) -> None:
+    """The whole chain, on the one shape a real Router failure arrives in.
+
+    `models.run` -> `transport.parse_or_raise` -> `error_from_envelope` ->
+    `to_sdk_error` is the only path the SDK itself takes to a Router string
+    `detail`, so the reduction has to hold across all four rather than only in
+    the builder that applies it. The string carries every category the
+    reduction exists for -- an ANSI colour sequence, a newline, a
+    right-to-left override, a NUL -- plus enough padding to flood the log line
+    that prints it.
+    """
+    import unicodedata
+
+    from comfy_low.errors import _BODY_EXCERPT_LIMIT
+    from comfy_sdk.router_exceptions import ProviderError
+
+    hostile = "\x1b[31mBAD\x1b[0m\n\u202ereversed\x00" + "x" * 10_000
+    server.state.model_run_router_error_shape = True
+    server.state.model_run_error = (502, "provider_error")
+    server.state.model_run_error_detail = hostile
+
+    with Comfy(retry=NO_RETRY) as client:
+        with pytest.raises(ProviderError) as excinfo:
+            client.models.run(MODEL, ARGS)
+
+    exc = excinfo.value
+    for text in (exc.detail, str(exc)):
+        assert "\n" not in text
+        assert "\x1b" not in text
+        assert "\u202e" not in text
+        assert all(unicodedata.category(ch) not in {"Cc", "Cf", "Co", "Cs"} for ch in text)
+    assert len(exc.detail) == _BODY_EXCERPT_LIMIT
+    assert exc.error_type == "provider_error"
+    assert exc.http_status == 502
+
+
 # --- the key survives the failure ----------------------------------------
 #
 # The router's replay contract lets a caller who lost a response resend the
@@ -1060,6 +1096,10 @@ def test_run_detailed_parses_dropped_params_as_json_not_as_a_comma_split() -> No
     # A value that is not JSON at all is kept whole rather than guessed at: one
     # intact entry a human can read beats two confident fragments.
     assert _detailed({"X-Comfy-Router-Dropped-Params": "not json"}).dropped_params == ("not json",)
+    # Nesting deep enough to exhaust the parser's recursion limit fits in a
+    # header and takes the same fallback rather than escaping as RecursionError.
+    deep = "[" * 100_000
+    assert _detailed({"X-Comfy-Router-Dropped-Params": deep}).dropped_params == (deep,)
 
 
 def test_run_detailed_reports_a_replay_from_the_headers_presence() -> None:
@@ -1087,7 +1127,7 @@ def test_run_detailed_reports_a_replay_off_a_real_replayed_response(server) -> N
     """
     with Comfy(retry=NO_RETRY) as client:
         key = "replay-name-pin"
-        server.state.model_run_replay_store[key] = server.state.model_run_result
+        server.state.model_run_replay_store[key] = (server.state.model_run_result, None, None)
         got = client.models.run_detailed(MODEL, ARGS, idempotency_key=key)
     assert got.replayed is True
 
@@ -1100,7 +1140,7 @@ def test_a_replayed_run_can_report_its_credits_too(server) -> None:
     server.state.model_run_response_headers = {"X-Comfy-Credits-Used": "0"}
     with Comfy(retry=NO_RETRY) as client:
         key = "replay-with-credits"
-        server.state.model_run_replay_store[key] = server.state.model_run_result
+        server.state.model_run_replay_store[key] = (server.state.model_run_result, None, None)
         got = client.models.run_detailed(MODEL, ARGS, idempotency_key=key)
     assert got.replayed is True
     # Reported zero, not absent — the distinction the field exists to keep.

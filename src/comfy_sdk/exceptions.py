@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
+from enum import Enum
 from typing import Any, TypeVar
 
 import httpx
@@ -44,8 +45,10 @@ from .router_exceptions import (
     CancelRefused,
     Forbidden,
     InsufficientCredits,
+    RateLimited,
     RouterError,
     Unauthorized,
+    _budget_kwargs,
     _detail_from,
 )
 
@@ -99,6 +102,36 @@ class QueueFull(ComfyError):
         self.retry_after = retry_after
 
 
+class FailureCategory(str, Enum):
+    """Why a job failed, for a failure the platform attributed to the caller.
+
+    Branch on this instead of parsing the error ``message``, whose wording may
+    change. A value the server adds later reads as :attr:`OTHER`; the raw string
+    stays on ``error.category``.
+    """
+
+    INVALID_INPUT = "invalid_input"
+    CONTENT_REFUSED = "content_refused"
+    OUT_OF_GPU_MEMORY = "out_of_gpu_memory"
+    MISSING_MODEL_OR_NODE = "missing_model_or_node"
+    WORKFLOW_LOGIC = "workflow_logic"
+    OTHER = "other"
+
+
+def category_of(error: JobError | None) -> FailureCategory | None:
+    """The error's :class:`FailureCategory`, or ``None`` when it names none.
+
+    A job that did not fail, a platform failure and a job from before categories
+    existed carry no category.
+    """
+    if error is None or error.category is None:
+        return None
+    try:
+        return FailureCategory(error.category)
+    except ValueError:
+        return FailureCategory.OTHER
+
+
 class JobFailed(ComfyError):
     """A job reached a non-success terminal state.
 
@@ -110,20 +143,32 @@ class JobFailed(ComfyError):
         super().__init__(message, code=(error.code if error else "job_failed"))
         self.error = error
 
+    @property
+    def failure_category(self) -> FailureCategory | None:
+        """Why the job failed, or ``None`` when the error names no category."""
+        return category_of(self.error)
 
-#: Wire ``code`` -> the class this SDK raises for it. Only the codes the v2
-#: envelope owns are listed here; the Router buckets are looked up in
-#: :data:`comfy_sdk.router_exceptions._BY_ERROR_TYPE` instead, so that table
-#: stays the single copy of the contract's closed set.
+
+#: Wire ``code`` -> the class this SDK raises for it. The codes listed here are
+#: the ones the v2 envelope can send; every other Router bucket is looked up in
+#: :data:`comfy_sdk.router_exceptions._BY_ERROR_TYPE` instead, which stays the
+#: single copy of the contract's closed set -- the four shared codes below are
+#: the only Router buckets that appear in both tables.
 #:
-#: Three entries -- ``insufficient_credits``, ``unauthorized``, ``forbidden`` --
-#: name classes that live in :mod:`comfy_sdk.router_exceptions` and descend from
+#: Four entries -- ``insufficient_credits``, ``rate_limited``, ``unauthorized``,
+#: ``forbidden`` -- name classes that live in
+#: :mod:`comfy_sdk.router_exceptions` and descend from
 #: :class:`~comfy_sdk.router_exceptions.RouterError`. That is deliberate and it
 #: is the fix: both surfaces spell those buckets identically, the wire ``code``
 #: alone cannot say which surface answered, and raising a class that is *not* a
 #: ``RouterError`` for a Router refusal is what made ``except RouterError`` a
 #: dead handler. One class per bucket, reachable from both modules, is the only
-#: shape where neither ``except`` clause is wrong.
+#: shape where neither ``except`` clause is wrong. The v2 contract's account rate
+#: limit (``components/responses/RateLimited`` in ``spec/openapi.yaml``) and
+#: Router's ``rate_limited`` bucket share a spelling, so one class serves both
+#: and ``.error_type == "rate_limited"`` is set on it from either surface. Only
+#: Router's is always a spent window; a v2 route also answers it while a service
+#: it depends on is briefly unavailable.
 _BY_CODE: dict[str, type[ComfyError]] = {
     "invalid_workflow": InvalidWorkflow,
     "workflow_format_ui": WorkflowFormatUi,
@@ -132,6 +177,7 @@ _BY_CODE: dict[str, type[ComfyError]] = {
     "blob_not_found": BlobNotFound,
     "idempotency_key_reuse": IdempotencyKeyReuse,
     "insufficient_credits": InsufficientCredits,
+    "rate_limited": RateLimited,
     "not_found": NotFound,
     # public-api currently returns entity-specific 404 codes even though the
     # spec documents the generic `not_found`; map them so a missing job/asset
@@ -140,7 +186,26 @@ _BY_CODE: dict[str, type[ComfyError]] = {
     "job_not_found": NotFound,
     "asset_not_found": NotFound,
     "unauthorized": Unauthorized,
+    # The events stream's terminal `error` frame spells an expired credential
+    # this way; the caller's remedy is the `unauthorized` one, so it is the same
+    # class, with `.code` left as the wire said it.
+    "credential_expired": Unauthorized,
     "forbidden": Forbidden,
+    # The key is valid but the account must sign in through its organization's
+    # SSO. A `Forbidden` so an auth `except` sees it; `code` stays
+    # `sso_required` and `organization_id` names the org. No class of its own:
+    # `Forbidden` is a Router bucket class and that surface is one class per
+    # bucket, which `sso_required` is not.
+    "sso_required": Forbidden,
+    # Projects refusals: `code` keeps the wire value, the class is the remedy.
+    "projects_not_available": Forbidden,
+    "permission_denied": Forbidden,
+    "project_frozen": Forbidden,
+}
+
+#: Messages for codes whose server text alone does not say what to do.
+_MESSAGE_BY_CODE: dict[str, str] = {
+    "projects_not_available": "Projects is not enabled for this workspace",
 }
 
 
@@ -150,7 +215,7 @@ def _class_for(exc: ApiError) -> type[ComfyError]:
     Three lookups in precedence order, then a fallback that depends on which
     surface answered:
 
-    1. :data:`_BY_CODE` -- the v2 envelope's codes, plus the three buckets both
+    1. :data:`_BY_CODE` -- the v2 envelope's codes, plus the four buckets both
        surfaces spell the same way.
     2. :data:`~comfy_sdk.router_exceptions._BY_ERROR_TYPE` -- the Router
        contract's closed set. The low layer preserves Router's bucket as the
@@ -208,7 +273,12 @@ def to_sdk_error(exc: ApiError) -> ComfyError:
             http_status=exc.http_status,
             details=exc.details,
             request_id=exc.request_id,
+            organization_id=exc.organization_id,
         )
+    message = str(exc)
+    prefix = _MESSAGE_BY_CODE.get(exc.code)
+    if prefix and not message.startswith(prefix):
+        message = f"{prefix}: {message}"
     cls = _class_for(exc)
     if issubclass(cls, RouterError):
         # `RouterError` spells the bucket `error_type` rather than `code` (it
@@ -225,14 +295,24 @@ def to_sdk_error(exc: ApiError) -> ComfyError:
         # response carried the array. `_detail_from` is a plain module-level
         # import now that `ComfyError` lives in `comfy_sdk._errors` — the cycle
         # that forced the lazy one is what this change removed.
+        #
+        # `error_type` is the class's own bucket when it has one. Every table
+        # keys a bucket class by that bucket, so for those this IS `exc.code`;
+        # the exception is a non-bucket code mapped onto a bucket class
+        # (``sso_required`` -> `Forbidden`), which keeps its wire value on
+        # `code` while `error_type` stays inside the closed set. The base
+        # `RouterError` has no bucket and carries the unknown one it was sent.
         return cls(
-            str(exc),
-            error_type=exc.code,
+            message,
+            error_type=cls.error_type or exc.code,
+            code=exc.code,
             http_status=exc.http_status,
             details=exc.details,
             request_id=exc.request_id,
             retry_after=exc.retry_after,
             errors=tuple(_detail_from(entry) for entry in exc.validation_errors),
+            organization_id=exc.organization_id,
+            **_budget_kwargs(cls, exc.budget, exc.blocking_budgets),
         )
     # No `errors=` below, deliberately: `.errors` is a `RouterError` attribute
     # and none of the remaining classes takes the argument. A validation body
@@ -249,10 +329,10 @@ def to_sdk_error(exc: ApiError) -> ComfyError:
     # `_class_for` already reads it: `error_type` is set only for a response
     # that identified itself as Router's, and for those this branch is
     # unreachable — every Router bucket resolves to a `RouterError` subclass,
-    # including the three both surfaces spell alike, so the entries are
+    # including the four both surfaces spell alike, so the entries are
     # forwarded above.
     return cls(
-        str(exc),
+        message,
         code=exc.code,
         http_status=exc.http_status,
         details=exc.details,
@@ -262,6 +342,7 @@ def to_sdk_error(exc: ApiError) -> ComfyError:
         # collects an already-billed generation, and dropping it here left the
         # caller told to wait with nothing to wait on.
         retry_after=exc.retry_after,
+        organization_id=exc.organization_id,
     )
 
 
@@ -289,7 +370,7 @@ _STAMPABLE: tuple[type[BaseException], ...] = (
 #: :data:`_STAMPABLE` so an attribute added to :class:`ComfyError` for the
 #: caller to read inside an ``except`` block is added here too —
 #: ``tests/test_error_contract.py`` pins the pairing.
-_STAMPED_ATTRIBUTES = ("request_id", "retry_after")
+_STAMPED_ATTRIBUTES = ("request_id", "retry_after", "organization_id")
 
 #: Stamped like :data:`_STAMPED_ATTRIBUTES`, but defaulted to ``False``
 #: rather than ``None``: these are booleans a caller tests directly, and a
@@ -364,7 +445,7 @@ def translating(*, idempotency_key: str | None = None) -> Iterator[None]:
 
 
 #: Explicit because several of these names are re-exports rather than
-#: definitions: :class:`~comfy_sdk.router_exceptions.RouterError` and the three
+#: definitions: :class:`~comfy_sdk.router_exceptions.RouterError` and the four
 #: buckets both surfaces spell the same way are defined in
 #: :mod:`comfy_sdk.router_exceptions`, and ``ComfyError`` in
 #: :mod:`comfy_sdk._errors` -- one class object each, so a name this module and
@@ -375,6 +456,7 @@ __all__ = [
     "BlobNotFound",
     "CancelRefused",
     "ComfyError",
+    "FailureCategory",
     "Forbidden",
     "HashMismatch",
     "IdempotencyKeyReuse",
@@ -385,6 +467,7 @@ __all__ = [
     "MissingAsset",
     "NotFound",
     "QueueFull",
+    "RateLimited",
     "RouterError",
     "Unauthorized",
     "WorkflowFormatUi",

@@ -56,6 +56,8 @@ REFUSALS: list[tuple[int, str]] = [
     (502, "provider_error"),
     (504, "provider_timeout"),
     (402, "insufficient_credits"),
+    (402, "budget_exceeded"),
+    (503, "budget_check_unavailable"),
     (404, "model_not_found"),
     (401, "unauthorized"),
     (403, "forbidden"),
@@ -69,6 +71,11 @@ REFUSALS: list[tuple[int, str]] = [
     (409, "cancelled"),
     (504, "queue_timeout"),
     (404, "request_not_found"),
+    (429, "queue_backlog_full"),
+    (410, "result_expired"),
+    (401, "byok_credential_rejected"),
+    (502, "no_output"),
+    (403, "persist_outputs_forbidden"),
     (418, "something_invented_later"),
 ]
 
@@ -201,14 +208,20 @@ def test_the_shared_names_are_the_ones_expected() -> None:
     # all -- one of them emptied, renamed, or no longer importable the way the
     # test reaches it -- the collision check would pass vacuously.
     shared = _exported(sdk_exceptions).keys() & _exported(router).keys()
-    assert {"Unauthorized", "Forbidden", "InsufficientCredits", "RouterError"} <= shared
+    assert {
+        "Unauthorized",
+        "Forbidden",
+        "InsufficientCredits",
+        "RateLimited",
+        "RouterError",
+    } <= shared
 
 
 def test_the_shared_buckets_descend_from_the_router_base() -> None:
     # Stated as its own assertion because identity alone would be satisfied by
     # merging onto the *wrong* side: one class per name that still did not
     # descend from `RouterError` would leave `except RouterError` just as dead.
-    for name in ("Unauthorized", "Forbidden", "InsufficientCredits"):
+    for name in ("Unauthorized", "Forbidden", "InsufficientCredits", "RateLimited"):
         cls = getattr(sdk_exceptions, name)
         assert issubclass(cls, RouterError), name
         assert issubclass(cls, ComfyError), name

@@ -40,6 +40,27 @@ def clean_request_id(raw: Any) -> str | None:
     return match.group(0) if match else None
 
 
+#: The whole of an organization id, bounded in the pattern itself. The value is
+#: server-controlled and documented as the ``organization`` query parameter of
+#: Comfy Cloud's SSO start, so it is checked against the shape of an id — no
+#: URL delimiter, whitespace or control character, and a bounded length —
+#: before a caller pastes it into a URL or a log line.
+_ORGANIZATION_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,200}")
+
+
+def clean_organization_id(raw: Any) -> str | None:
+    """``raw`` if it is a bounded, id-shaped token (surrounding whitespace aside), else ``None``.
+
+    Unlike :func:`clean_request_id` this does not keep a leading run: a
+    truncated organization id would start SSO for the wrong organization, so a
+    value that does not match whole reads as absent.
+    """
+    if not isinstance(raw, str):
+        return None
+    stripped = raw.strip()
+    return stripped if _ORGANIZATION_ID_RE.fullmatch(stripped) else None
+
+
 #: Longest body excerpt kept on an exception. Long enough for the one-line
 #: reason an intermediary states (``no healthy upstream``, ``upstream connect
 #: error or disconnect/reset before headers``), short enough that an HTML error
@@ -109,6 +130,9 @@ class ApiError(Exception):
         body_excerpt: str | None = None,
         error_type: str | None = None,
         validation_errors: Sequence[Mapping[str, Any]] = (),
+        organization_id: str | None = None,
+        budget: Mapping[str, Any] | None = None,
+        blocking_budgets: Sequence[Mapping[str, Any]] = (),
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -140,10 +164,10 @@ class ApiError(Exception):
         #: neither.
         #:
         #: Kept even when it is the same string as :attr:`code`, because
-        #: ``code`` cannot be read backwards: the three buckets both surfaces
+        #: ``code`` cannot be read backwards: the four buckets both surfaces
         #: spell identically (``unauthorized``, ``forbidden``,
-        #: ``insufficient_credits``) leave ``code`` saying nothing about who
-        #: answered. What it buys is at the ``comfy_sdk`` boundary — a bucket
+        #: ``insufficient_credits``, ``rate_limited``) leave ``code`` saying
+        #: nothing about who answered. What it buys is at the ``comfy_sdk`` boundary — a bucket
         #: Router adds after this SDK version was built has no class to map to,
         #: and this is what lets ``to_sdk_error`` still raise a ``RouterError``
         #: for it rather than a bare ``ComfyError`` that no Router handler
@@ -176,6 +200,24 @@ class ApiError(Exception):
         #: :func:`error_from_envelope` enforces that, so a set excerpt always
         #: means ``message`` is one this SDK synthesised.
         self.body_excerpt = body_excerpt
+        #: On ``sso_required``: the organization whose single sign-on governs
+        #: this key — the ``organization`` query parameter of Comfy Cloud's SSO
+        #: start. ``None`` on every other code and when the server does not
+        #: know it. Read off the envelope's ``error.organization_id``, a
+        #: sibling of ``code`` and ``message``, by :func:`error_from_envelope`,
+        #: which drops a value that is not a bounded id-shaped token
+        #: (:func:`clean_organization_id`). A ``HEAD`` probe has no body to
+        #: read, so an ``sso_required`` refusal of one surfaces as a plain
+        #: ``forbidden`` with this left ``None``.
+        self.organization_id = organization_id
+        #: On Router's ``budget_exceeded``: the body's ``budget`` object and the
+        #: mapping members of its ``blocking_budgets`` array, raw. ``None`` and
+        #: ``()`` on every other code and when the body carried none. Untyped
+        #: for the reason :attr:`validation_errors` is: the typed view is
+        #: ``comfy_sdk.router_exceptions.SpendBudgetDetail``, converted at the
+        #: translation boundary onto ``BudgetExceeded``.
+        self.budget = budget
+        self.blocking_budgets: tuple[Mapping[str, Any], ...] = tuple(blocking_budgets)
 
     def __str__(self) -> str:
         """``message``, plus the body excerpt whenever there is one.
@@ -221,6 +263,15 @@ class QueueFull(ApiError):
     code = "queue_full"
 
 
+class RateLimited(ApiError):
+    """The service is throttling the caller: usually a request allowance over a
+    time window is spent, but a v2 route also answers this while a service it
+    depends on is briefly unavailable. Unlike ``queue_full`` (a bounded queue
+    at depth) it is not about queue depth; wait out ``Retry-After`` and retry."""
+
+    code = "rate_limited"
+
+
 class InsufficientCredits(ApiError):
     code = "insufficient_credits"
 
@@ -248,12 +299,23 @@ _BY_CODE: dict[str, type[ApiError]] = {
         BlobNotFound,
         IdempotencyKeyReuse,
         QueueFull,
+        RateLimited,
         InsufficientCredits,
         NotFound,
         Unauthorized,
         Forbidden,
     )
 }
+# A second wire spelling for an existing class rather than a class of its own:
+# the events stream's terminal `error` frame says `credential_expired` where a
+# request would have been answered `401 unauthorized`, and the caller's action
+# is the same — re-authenticate. The code itself is kept on the instance.
+_BY_CODE["credential_expired"] = Unauthorized
+# The key is valid but the account must sign in through its organization's
+# SSO. A `Forbidden` so an auth `except` sees it; `code` stays `sso_required`
+# and `organization_id` names the org. Deliberately no class of its own: the
+# Router exception surface is one class per bucket, and this is not a bucket.
+_BY_CODE["sso_required"] = Forbidden
 
 
 def _clean(value: Any) -> str | None:
@@ -267,13 +329,23 @@ def _clean(value: Any) -> str | None:
     is not a code and stringifying one would put a Python repr where a caller
     expects a wire value. It is load-bearing for ``detail`` too: a Router
     validation array that produced no summary — every member a non-mapping, or
-    every ``msg`` missing or blank — still reaches this function through the
-    ``message = _clean(raw_detail)`` fallback in :func:`error_from_envelope`, so
-    the ``isinstance(value, str)`` guard below is what keeps a Python list repr
-    out of the caller's message on that path. It is *not* how a populated array
-    is read: :func:`error_from_envelope` runs it through :func:`summarise_detail`
-    before that fallback, because the entries carry both the per-field data and
-    the messages that summarise it.
+    every ``msg`` missing or blank — still reaches that fallback in
+    :func:`error_from_envelope`, which spells it
+    ``message = clean_body_excerpt(raw_detail)``; the guard that keeps a Python
+    list repr out of the caller's message on that path is therefore
+    :func:`clean_body_excerpt`'s own ``isinstance(raw, str)``, which is the same
+    test as the one below and returns the same ``None``. It is *not* how a
+    populated array is read: :func:`error_from_envelope` runs it through
+    :func:`summarise_detail` before that fallback, because the entries carry
+    both the per-field data and the messages that summarise it.
+
+    What is left to this function is the CODE fields — ``error.code``, the
+    Router bucket, a cancel refusal's ``status``. Those are wire *tokens*, not
+    display text: they are compared and branched on, so the whitespace collapse
+    and 256-character cap :func:`clean_body_excerpt` applies would change a
+    value rather than make it safe to print. The display strings
+    (``error.message``, the string ``detail``) go through
+    :func:`clean_body_excerpt` instead.
     """
     if not isinstance(value, str):
         return None
@@ -336,13 +408,21 @@ def summarise_detail(entries: Any) -> str | None:
     """
     if not isinstance(entries, Sequence) or isinstance(entries, (str, bytes)):
         return None
-    # Stop accumulating once there is provably enough to fill the capped result,
-    # rather than rendering a server-controlled array in full and slicing 256
-    # characters off the end. `clean_body_excerpt` already reads only its first
-    # `_BODY_EXCERPT_LIMIT * _BODY_EXCERPT_WINDOW` characters, so anything past
-    # that budget cannot reach the output — collecting it would only make the
-    # cost of describing a body scale with the body, which is the property
-    # `_BODY_EXCERPT_WINDOW` exists to bound.
+    # Stop accumulating once there is provably enough SANITISED text to fill the
+    # capped result, rather than rendering a server-controlled array in full and
+    # slicing 256 characters off the end: anything past this budget cannot reach
+    # the output, so collecting it would only grow the peak memory a failure
+    # costs to describe.
+    #
+    # The budget bounds what is KEPT, not what is looked at. An array whose
+    # every entry sanitises away is walked to the end, so the work here is
+    # proportional to the body — which is the same order as the `json.loads`
+    # that produced `entries` and the `validation_errors` tuple built over the
+    # same array in `error_from_envelope`, and each entry costs at most the
+    # `_BODY_EXCERPT_LIMIT * _BODY_EXCERPT_WINDOW` head `clean_body_excerpt`
+    # reads. Bounding the walk instead would mean charging unreadable entries
+    # for the budget, which is precisely the bug the per-part reduction below
+    # exists to fix.
     budget = _BODY_EXCERPT_LIMIT * _BODY_EXCERPT_WINDOW
     parts: list[str] = []
     size = 0
@@ -357,8 +437,24 @@ def summarise_detail(entries: Any) -> str | None:
             part = location or message or ""
         else:
             continue
-        parts.append(part)
-        size += len(part) + 2  # the "; " this part will join on
+        # Reduce each part BEFORE it is measured or kept, rather than only
+        # reducing the joined line at the end. The budget exists to stop
+        # accumulating once there is provably enough to fill the capped result,
+        # and only text that survives the reduction can fill it: counting a
+        # part's RAW length let a single server-controlled entry of 2,048
+        # control characters — which `_clean` passes through, because `.strip()`
+        # does not treat NUL as whitespace — exhaust the budget on its own,
+        # break the loop, and then sanitise away to nothing. The readable entry
+        # behind it never got a chance to be added, and `error_from_envelope`
+        # fell through to a bare `HTTP <status>` with the per-field reasons
+        # dropped on the floor — the exact failure this function was written to
+        # end. A part that sanitises to nothing is skipped for the same reason:
+        # it contributes nothing to the output, so it must cost nothing.
+        cleaned = clean_body_excerpt(part)
+        if not cleaned:
+            continue
+        parts.append(cleaned)
+        size += len(cleaned) + 2  # the "; " this part will join on
         if size >= budget:
             break
     return clean_body_excerpt("; ".join(parts))
@@ -397,6 +493,28 @@ def _cancel_refusal_code(http_status: int, body: dict[str, Any] | None) -> str |
     # through to an untyped `409`.
     status = _clean(body.get("status"))
     return _CODE_BY_CANCEL_STATUS.get(status.upper()) if status else None
+
+
+def raw_budgets(
+    body: Any,
+) -> tuple[Mapping[str, Any] | None, tuple[Mapping[str, Any], ...]]:
+    """The ``budget`` and ``blocking_budgets`` a ``budget_exceeded`` body carries, raw.
+
+    Never raises: a missing or wrongly-typed value reads as absent, and a
+    member of the array that is not a mapping is dropped, because this runs
+    while handling a failure and one malformed member must not cost the caller
+    the others. Shared with ``comfy_sdk.router_exceptions`` so both surfaces
+    read one wire body the same way.
+    """
+    if not isinstance(body, Mapping):
+        return None, ()
+    budget, blocking = body.get("budget"), body.get("blocking_budgets")
+    if not isinstance(blocking, Sequence) or isinstance(blocking, (str, bytes)):
+        blocking = ()
+    return (
+        budget if isinstance(budget, Mapping) else None,
+        tuple(entry for entry in blocking if isinstance(entry, Mapping)),
+    )
 
 
 def error_from_envelope(
@@ -440,11 +558,24 @@ def error_from_envelope(
     request-level failure sends a string, which becomes the message. A per-field
     model-validation failure sends an ARRAY of ``{loc, msg, type, ...}`` entries
     instead; those land raw on :attr:`ApiError.validation_errors`, and
-    :func:`summarise_detail` renders them — each ``<loc>: <msg>``, sanitised and
-    bounded — into the message. Before that the array read as no message at all,
-    so such a failure reached a caller as a bare ``HTTP 422`` with the raw JSON
-    glued on as a body excerpt, and the per-field reasons the array exists to
-    carry were dropped on the floor.
+    :func:`summarise_detail` renders them — each ``<loc>: <msg>`` — into the
+    message. Before that the array read as no message at all, so such a failure
+    reached a caller as a bare ``HTTP 422`` with the raw JSON glued on as a body
+    excerpt, and the per-field reasons the array exists to carry were dropped on
+    the floor.
+
+    BOTH spellings — the string form and the array summary — are reduced by
+    :func:`clean_body_excerpt` before they become the message, as is the v2
+    envelope's ``error.message``: bounded to :data:`_BODY_EXCERPT_LIMIT`
+    characters, collapsed to a single line, and stripped of the unprintable
+    categories. All three are server-, proxy- or provider-supplied display text
+    headed for ``str(exc)``, a traceback and a log line, so they get exactly
+    what a body excerpt gets and for exactly the same reason — a ``detail``
+    carrying ANSI escapes, a bidi override and ten thousand characters of
+    padding must not repaint the terminal printing it or flood the line it is
+    printed on. A blank or non-string value still reads as absent, so the
+    ``HTTP <status>`` fallback and the ``body_excerpt`` gate below behave as
+    they did.
 
     The precedence is: the envelope's ``code`` always wins; then, when the
     response identifies itself as Router's — the ``X-Comfy-Error-Type`` header
@@ -475,15 +606,21 @@ def error_from_envelope(
     # both the Router bucket and the status table below and a bare 401 yields
     # `ApiError(code="")` instead of `Unauthorized`.
     code = _clean((err or {}).get("code") if isinstance(err, dict) else None)
-    # Through `_clean` like every other string read off the wire: `message` ends
-    # up as `str(exc)`, and a non-string here (a list, a number) would make that
-    # raise `TypeError: __str__ returned non-string` at the one moment — inside
-    # a logger or a traceback — where an exception must not fail.
-    message = _clean((err or {}).get("message") if isinstance(err, dict) else None)
+    # Through `clean_body_excerpt`, not `_clean`: `message` ends up as
+    # `str(exc)`, and this is display text the server (or whatever answered for
+    # it) chose. A non-string still reads as absent — `clean_body_excerpt`
+    # returns `None` for one, same as `_clean` — so a list or a number here
+    # cannot make `str(exc)` raise `TypeError: __str__ returned non-string` at
+    # the one moment, inside a logger or a traceback, where an exception must
+    # not fail. What the excerpt reduction adds is the bound: a hostile or
+    # merely careless `message` reaches the caller printable, on one line, and
+    # capped, instead of verbatim at whatever length it was sent.
+    message = clean_body_excerpt((err or {}).get("message") if isinstance(err, dict) else None)
     details = (err or {}).get("details") if isinstance(err, dict) else None
+    raw_organization_id = (err or {}).get("organization_id") if isinstance(err, dict) else None
 
     # Read whether or not `code` already won: the bucket is how a caller tells
-    # a Router response from a v2 one, and on the three buckets both surfaces
+    # a Router response from a v2 one, and on the four buckets both surfaces
     # spell identically the code string cannot answer that. See
     # `ApiError.error_type`.
     bucket = _clean(error_type) or _clean(
@@ -528,7 +665,15 @@ def error_from_envelope(
             message = summarise_detail(raw_detail) or message
     if not message:
         # Router names its human-readable string `detail`, not `error.message`.
-        message = _clean(raw_detail)
+        # Reduced like `error.message` above and like the array summary: one
+        # wire body's human-readable text is bounded, single-line and printable
+        # whichever of the three spellings carried it. A whitespace-only or
+        # non-string `detail` still reads as absent, exactly as under `_clean`,
+        # so the `HTTP <status>` fallback immediately below still fires for it —
+        # including for a validation array that summarised to nothing, which
+        # arrives here as a list and is rejected by the same `isinstance` test
+        # `_clean` used to apply.
+        message = clean_body_excerpt(raw_detail)
     if message:
         # The response stated its cause; the excerpt would be a second copy of
         # it (or of the envelope around it). See the docstring.
@@ -536,6 +681,13 @@ def error_from_envelope(
     else:
         message = f"HTTP {http_status}"
 
+    # Gated on the code so the documented contract holds: `organization_id` is
+    # set only on an `sso_required` refusal. A caller that starts SSO whenever
+    # it is set must not be steered by the same field on an unrelated 404 or
+    # 429. Reduced to an id-shaped token, so a non-string, empty or malformed
+    # value reads as absent rather than reaching a URL.
+    organization_id = clean_organization_id(raw_organization_id) if code == "sso_required" else None
+    budget, blocking_budgets = raw_budgets(body) if code == "budget_exceeded" else (None, ())
     cls = _BY_CODE.get(code, ApiError)
     return cls(
         message,
@@ -547,7 +699,47 @@ def error_from_envelope(
         body_excerpt=body_excerpt,
         error_type=bucket,
         validation_errors=validation_errors,
+        organization_id=organization_id,
+        budget=budget,
+        blocking_budgets=blocking_budgets,
     )
+
+
+#: The HTTP status each code the events stream's terminal ``error`` frame is
+#: documented to carry would have had as a response. A frame has no status of
+#: its own — it arrives inside a ``200`` stream — so this is what lets
+#: :attr:`ApiError.http_status` read the same on a frame as on a request.
+_SSE_ERROR_STATUS: dict[str, int] = {
+    "credential_expired": 401,
+    "forbidden": 403,
+    "job_not_found": 404,
+}
+
+
+def sse_error_from_frame(data: dict[str, Any]) -> ApiError | None:
+    """Build the typed exception for the events stream's terminal ``error`` frame.
+
+    The server ends a job's event stream with ``event: error`` and an error
+    envelope as its data when it stops streaming for a reason other than the
+    job finishing — the credential expired, access was withdrawn, or the job is
+    gone. No status frame follows, so this is the only account of why the
+    stream ended. The envelope is read exactly as a response body would be
+    (:func:`error_from_envelope`), with the status taken from
+    :data:`_SSE_ERROR_STATUS` and ``code`` kept verbatim.
+
+    Returns ``None`` for a frame whose code that table does not name, or that
+    carries no usable envelope at all. Such a frame is not known to mean the
+    job's stream is over for good — a later server may end a stream to drain or
+    to cap its lifetime — so the caller treats it as an ordinary end of stream
+    and falls back to its poll-and-reconnect path rather than raising a failure
+    it cannot type.
+    """
+    err = data.get("error")
+    code = _clean(err.get("code")) if isinstance(err, dict) else None
+    status = _SSE_ERROR_STATUS.get(code) if code is not None else None
+    if status is None:
+        return None
+    return error_from_envelope(status, data)
 
 
 #: The last resort: a code guessed from the status, consulted only when the

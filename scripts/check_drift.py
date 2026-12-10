@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail if the committed tree drifts from the vendored specs.
 
-Three checks, one job:
+Four checks, one job:
 
 1. **Models vs ``spec/openapi.yaml``.** Regenerates the models into a temp file
    and diffs against the committed one, so a spec edit without a regen (or a
@@ -25,7 +25,15 @@ Three checks, one job:
    and ``servers[0].url``. A sync that *moves* the route (the ``/v1`` -> ``/v2``
    move already on the roadmap) while those constants stay put would leave the
    SDK posting to a route the contract no longer declares, with nothing else in
-   CI noticing.
+   CI noticing. The same check covers the **media types that route's 200 can
+   answer under**, because the SDK hand-branches on them too: an
+   ``application/json`` success decodes to a ``dict`` and any other one comes
+   back as a ``BinaryResult``, so a branch added or dropped upstream changes
+   what ``post_model_run`` returns.
+4. **The budget detail vs ``spec/router-openapi.yaml``.** Also hand-written:
+   ``SpendBudgetDetail`` in ``comfy_sdk.router_exceptions`` models
+   ``RouterSpendBudgetDetail`` field by field, and has no ``raw`` escape hatch,
+   so a property a sync adds would never reach a caller until it is added here.
 
 ``tests/test_router_spec_contract.py`` asserts the same things from the test
 suite. Both exist on purpose: the suite is where a contributor sees it, and
@@ -43,6 +51,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 COMMITTED = ROOT / "src" / "comfy_low" / "models" / "_generated.py"
 ROUTER_SPEC = ROOT / "spec" / "router-openapi.yaml"
+
+#: The media types ``runRouterModel``'s ``200`` is expected to declare, sorted.
+#: This is not a restatement of the spec for its own sake: it is the shape
+#: ``comfy_low.transport._Prepared.parse_run_result`` is written against -- one
+#: JSON branch that decodes to a ``dict``, one catch-all binary branch that
+#: comes back as a ``BinaryResult``. Unlike the path and host below, there is no
+#: constant in the SDK to compare against, because the branch is control flow
+#: rather than data; so the expectation lives here. ``text/event-stream`` is
+#: the stream-direct answer to a body sending ``stream: true``: it is not a
+#: third branch, the SDK reads the event stream whole and returns it as a
+#: ``BinaryResult`` like any other non-JSON success.
+_BOUND_RUN_MEDIA_TYPES = ["*/*", "application/json", "text/event-stream"]
 
 
 def _generate(out: Path) -> None:
@@ -169,8 +189,8 @@ def _declared_router_error_types() -> list[dict[str, str]]:
     return entries
 
 
-def _declared_run_route() -> tuple[str, str]:
-    """The spec's ``(runRouterModel path, servers[0].url)``.
+def _declared_run_route() -> tuple[str, str, list[str]]:
+    """The spec's ``(runRouterModel path, servers[0].url, 200 media types)``.
 
     Same failure policy as :func:`_declared_router_error_types`: every way the
     file can be unusable becomes a ``ValueError`` with a sentence someone can
@@ -217,7 +237,25 @@ def _declared_run_route() -> tuple[str, str]:
     host = servers[0].get("url")
     if not isinstance(host, str) or not host:
         raise ValueError(f"{ROUTER_SPEC.name}'s servers[0].url is not a non-empty string")
-    return declared[0], host
+
+    # The media types that route's 200 can answer under. The SDK branches on
+    # exactly two -- JSON to a dict, anything else to a BinaryResult -- so a
+    # sync that drops or adds one changes what `post_model_run` must return.
+    responses = paths[declared[0]]["post"].get("responses")
+    # `"200"` *or* `200`: the vendored spec quotes its status codes, but PyYAML
+    # reads an unquoted `200:` as the integer, and a sync from a generator that
+    # does not quote them would otherwise fail this gate with "declares no 200
+    # response" -- a message about the wrong thing entirely. `_declared_router_
+    # error_types` is defensive about its own shape for the same reason.
+    ok = responses.get("200") if isinstance(responses, dict) else None
+    if not isinstance(ok, dict) and isinstance(responses, dict):
+        ok = responses.get(200)
+    if not isinstance(ok, dict):
+        raise ValueError(f"{ROUTER_SPEC.name}'s runRouterModel declares no 200 response")
+    content = ok.get("content")
+    if not isinstance(content, dict) or not content:
+        raise ValueError(f"{ROUTER_SPEC.name}'s runRouterModel 200 declares no content")
+    return declared[0], host, sorted(content)
 
 
 def _check_router_run_route() -> int:
@@ -232,12 +270,24 @@ def _check_router_run_route() -> int:
         return 1
 
     try:
-        declared_path, declared_host = _declared_run_route()
+        declared_path, declared_host, declared_media = _declared_run_route()
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
     failed = False
+    if declared_media != _BOUND_RUN_MEDIA_TYPES:
+        print(
+            f"ERROR: the model-run 200's media types have drifted from {ROUTER_SPEC.name}.\n"
+            f"  spec (runRouterModel 200 content): {declared_media}\n"
+            f"  sdk  (the branches parse_run_result takes): {_BOUND_RUN_MEDIA_TYPES}\n"
+            "  comfy_low.transport._Prepared.parse_run_result decodes an "
+            "'application/json' success to a dict and returns anything else as a "
+            "BinaryResult. A branch added or removed upstream changes what "
+            "post_model_run returns, so reconcile it rather than widening this list.",
+            file=sys.stderr,
+        )
+        failed = True
     if declared_path != _MODEL_RUN_PATH_TEMPLATE:
         print(
             f"ERROR: the bound model-run route has drifted from {ROUTER_SPEC.name}.\n"
@@ -258,7 +308,10 @@ def _check_router_run_route() -> int:
         failed = True
     if failed:
         return 1
-    print(f"OK: the SDK posts a model run to {declared_host}{declared_path}, as the spec declares")
+    print(
+        f"OK: the SDK posts a model run to {declared_host}{declared_path} and branches its "
+        f"200 on {declared_media}, as the spec declares"
+    )
     return 0
 
 
@@ -394,6 +447,70 @@ def _check_router_error_types() -> int:
     return 0
 
 
+def _check_router_budget_detail() -> int:
+    if not ROUTER_SPEC.exists():
+        print(f"ERROR: {ROUTER_SPEC.name} is missing from spec/", file=sys.stderr)
+        return 1
+    sys.path.insert(0, str(ROOT / "src"))
+    from dataclasses import fields
+    from typing import get_args, get_type_hints
+
+    import yaml
+
+    from comfy_sdk.router_exceptions import SpendBudgetDetail
+
+    doc = yaml.safe_load(ROUTER_SPEC.read_text(encoding="utf-8"))
+    schemas = doc["components"]["schemas"]
+    declared = set(schemas["RouterSpendBudgetDetail"]["properties"])
+    modelled = {f.name for f in fields(SpendBudgetDetail)}
+    if declared != modelled:
+        print(
+            "DRIFT: comfy_sdk.router_exceptions.SpendBudgetDetail does not match "
+            "RouterSpendBudgetDetail in spec/router-openapi.yaml\n"
+            f"  not modelled by the SDK: {sorted(declared - modelled)}\n"
+            f"  not declared by the spec: {sorted(modelled - declared)}",
+            file=sys.stderr,
+        )
+        return 1
+    # Names alone are not enough: `_budget_from` reads a non-`int` amount as
+    # "not disclosed", so a sync that retyped an amount would blank it for
+    # Owners too. Each property's type, and whether it is required, must match
+    # the dataclass annotation -- required fields are the non-optional ones.
+    spec_types = {"string": str, "integer": int}
+    required = set(schemas["RouterSpendBudgetDetail"].get("required", []))
+    hints = get_type_hints(SpendBudgetDetail)
+    mismatched = []
+    for name, prop in schemas["RouterSpendBudgetDetail"]["properties"].items():
+        members = set(get_args(hints[name])) or {hints[name]}
+        optional = type(None) in members
+        if members - {type(None)} != {spec_types.get(prop.get("type"))} or optional == (
+            name in required
+        ):
+            mismatched.append(name)
+    if mismatched:
+        print(
+            "DRIFT: comfy_sdk.router_exceptions.SpendBudgetDetail types or "
+            "requiredness differ from RouterSpendBudgetDetail in "
+            f"spec/router-openapi.yaml for: {sorted(mismatched)}",
+            file=sys.stderr,
+        )
+        return 1
+    ref = "#/components/schemas/RouterSpendBudgetDetail"
+    body = schemas["RouterErrorResponse"]["properties"]
+    if body["budget"] != {"$ref": ref} or body["blocking_budgets"].get("items") != {"$ref": ref}:
+        print(
+            "DRIFT: RouterErrorResponse no longer declares `budget` and "
+            "`blocking_budgets` as RouterSpendBudgetDetail",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        "OK: SpendBudgetDetail models every field of RouterSpendBudgetDetail, "
+        "with matching types and requiredness"
+    )
+    return 0
+
+
 def _run(name: str, check: Callable[[], int]) -> int:
     """One check's exit code, with a raised exception counted as a failure.
 
@@ -412,13 +529,14 @@ def _run(name: str, check: Callable[[], int]) -> int:
 
 
 def main() -> int:
-    # All three run every time: reporting only the first failure would hide the
+    # All four run every time: reporting only the first failure would hide the
     # others behind a fix for it. `max` over the results rather than a
     # short-circuit for the same reason.
     return max(
         _run("models", _check_models),
         _run("router error types", _check_router_error_types),
         _run("router run route", _check_router_run_route),
+        _run("router budget detail", _check_router_budget_detail),
     )
 
 

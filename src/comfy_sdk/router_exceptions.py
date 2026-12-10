@@ -53,10 +53,10 @@ catchable exception carrying its raw ``error_type`` -- treat one like
 ``internal_error``. A client that rejected the unknown value would fail hardest
 exactly when something has already gone wrong.
 
-Three of these names -- ``Unauthorized``, ``Forbidden``, ``InsufficientCredits``
--- also exist in :mod:`comfy_sdk.exceptions`, which is where the workflow
-surface's error codes are mapped. **They are the same class object, defined
-here and re-exported there**, so ``comfy_sdk.exceptions.Unauthorized is
+Four of these names -- ``Unauthorized``, ``Forbidden``, ``InsufficientCredits``,
+``RateLimited`` -- also exist in :mod:`comfy_sdk.exceptions`, which is where the
+workflow surface's error codes are mapped. **They are the same class object,
+defined here and re-exported there**, so ``comfy_sdk.exceptions.Unauthorized is
 comfy_sdk.router_exceptions.Unauthorized`` and either import catches whatever
 the other one does. ``tests/test_exception_modules.py`` asserts that of every
 name the two modules share.
@@ -71,8 +71,10 @@ broad catch honest. The consequence to know is the other direction: a *workflow*
 call that fails ``401``/``403``/``402`` now raises a :class:`RouterError`
 subclass too, because one class cannot be a ``RouterError`` on one surface and
 not on the other. ``except Unauthorized`` (from either module) is unchanged;
-``except RouterError`` is wider than the name suggests for exactly those three
-buckets.
+``except RouterError`` is wider than the name suggests for exactly those
+buckets. :class:`RateLimited` joined them later, for the same reason: the v2
+job routes answer ``429`` with the identically spelled ``rate_limited``, and
+the wire code alone cannot say which surface answered.
 
 This module is still deliberately *not* star-re-exported from the package root:
 lifting :class:`NotEnabled` there while ``comfy_sdk.InvalidInput`` stayed a name
@@ -82,8 +84,9 @@ and ``from comfy_sdk.router_exceptions import NotEnabled`` is it.
 :class:`RouterError` itself *is* lifted to the root, because it is the one name
 a caller writing a broad handler reaches for first -- and so are
 :class:`CancelRefused` and :class:`AlreadyCompleted`, which a caller handles at
-the ``cancel()`` call site rather than through this module. Those three are the
-whole of the package root's share; everything else is ``from
+the ``cancel()`` call site rather than through this module. Those three, plus
+the four buckets shared with :mod:`comfy_sdk.exceptions` above, are the whole
+of the package root's share; everything else is ``from
 comfy_sdk.router_exceptions import ...``.
 
 The coarse bucket is not the whole story. A per-field model-validation failure
@@ -100,7 +103,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from comfy_low.errors import _location, clean_request_id, summarise_detail
+from comfy_low.errors import (
+    _location,
+    clean_body_excerpt,
+    clean_request_id,
+    raw_budgets,
+    summarise_detail,
+)
 
 from ._errors import ComfyError
 
@@ -190,6 +199,39 @@ class ValidationErrorDetail:
         return _location(self.loc)
 
 
+@dataclass(frozen=True)
+class SpendBudgetDetail:
+    """One spend budget that blocked a call, as :class:`BudgetExceeded` carries it.
+
+    ``scope_kind``, ``resets_at`` and ``set_by`` are the fields the contract
+    requires. The identifiers, mode and amounts are visible to the workspace
+    Owner only, so each is ``None`` for anyone else -- which is "not disclosed",
+    never zero. ``scope_kind``, ``set_by`` and ``mode`` are open strings.
+    """
+
+    #: What the budget is set on. ``""`` only if the body left it out.
+    scope_kind: str = ""
+    #: When the budget resets, as the server's RFC 3339 string. ``""`` only if
+    #: the body left it out.
+    resets_at: str = ""
+    #: Who set the budget. ``""`` only if the body left it out.
+    set_by: str = ""
+    #: The budget's id. Owner only.
+    id: str | None = None
+    #: The id of the thing the budget is set on. Owner only.
+    scope_id: str | None = None
+    #: The budget's mode. Owner only.
+    mode: str | None = None
+    #: The cap, in millionths of a US dollar. Owner only.
+    limit_micro_usd: int | None = None
+    #: What has been spent against it, in millionths of a US dollar. Owner only.
+    spent_micro_usd: int | None = None
+    #: The cap, in Comfy credits. Owner only.
+    limit_credits: int | None = None
+    #: What has been spent against it, in Comfy credits. Owner only.
+    spent_credits: int | None = None
+
+
 class RouterError(ComfyError):
     """Base for every Comfy Router failure, and what an unknown bucket raises.
 
@@ -211,13 +253,33 @@ class RouterError(ComfyError):
         request_id: str | None = None,
         retry_after: int | None = None,
         errors: Sequence[ValidationErrorDetail] = (),
+        refusal_code: str | None = None,
+        organization_id: str | None = None,
+        code: str | None = None,
     ) -> None:
         resolved = error_type if error_type is not None else self.error_type
-        super().__init__(detail, code=resolved or None, http_status=http_status, details=details)
+        super().__init__(
+            detail,
+            # `code` defaults to the bucket. It is passed separately only when
+            # the wire code is not itself a bucket (``sso_required`` raised as
+            # `Forbidden`), so `error_type` stays inside the closed set.
+            code=code if code is not None else (resolved or None),
+            http_status=http_status,
+            details=details,
+            organization_id=organization_id,
+        )
         if error_type is not None:
             self.error_type = error_type
         #: Human-readable description of the failure, safe to show a user. Not
-        #: machine-parsed -- branch on the exception class instead.
+        #: machine-parsed -- branch on the exception class instead. Safe in the
+        #: literal sense too on everything the builders in this module return:
+        #: where the text came off the wire -- either spelling of Router's
+        #: ``detail`` -- it is run through ``comfy_low.errors.clean_body_excerpt``
+        #: first, so it reaches a caller as printable characters on a single
+        #: line, capped at 256, and cannot repaint a terminal or flood a log
+        #: line; where the response described nothing, the value is this SDK's
+        #: own status-derived sentence. Constructing the class by hand bypasses
+        #: both -- the argument is taken as given.
         self.detail = detail
         #: Server-minted id for the call, from ``X-Comfy-Request-Id``. ``None``
         #: only when the response carried no such header.
@@ -235,6 +297,13 @@ class RouterError(ComfyError):
         #: carries is read off the header, so the entries have to survive
         #: whichever bucket that turns out to be.
         self.errors: tuple[ValidationErrorDetail, ...] = tuple(errors)
+        #: The body's ``code`` field when it is a string, else ``None``. Only
+        #: a refused realtime WebSocket upgrade (``client.realtime.connect``)
+        #: sends one today -- a dotted reason such as
+        #: ``router.realtime.session_already_live`` that is finer than the
+        #: ``error_type`` bucket -- so it is ``None`` on every other response.
+        #: Branch on the class first; read this for the specific reason.
+        self.refusal_code = refusal_code
 
 
 # Each class below carries two lines of contract under its docstring:
@@ -268,13 +337,22 @@ class InvalidInput(RouterError):
 class ContentPolicyViolation(RouterError):
     """The model's content policy refused the request.
 
-    Deterministic: the same input will be refused again, so this is never a
-    retry candidate. It is deliberately not a :class:`ProviderError` -- the two
-    differ in whether a retry can ever succeed.
+    A refusal of the caller's *input* is deterministic: the same input will be
+    refused again, so re-sending it unchanged is not a retry candidate. It is
+    deliberately not a :class:`ProviderError` -- the two differ in whether a
+    retry can ever succeed.
+
+    The exception is a refusal of the model's own generated *output*. On the
+    synchronous route, when Router can tell that is what the provider refused,
+    ``detail`` says so and what may succeed: a changed prompt or references, or
+    for some providers the same input retried. The queued collect says so only
+    for the providers whose same input may succeed on a retry. The SDK's retry
+    policy never retries this bucket either way; read ``detail`` before
+    deciding to.
     """
 
     error_type = "content_policy_violation"
-    _spec_meaning_digest: str = "bf2e91e6a6dd"
+    _spec_meaning_digest: str = "80a3d8b6f9cc"
 
 
 class ProviderError(RouterError):
@@ -302,17 +380,138 @@ class InsufficientCredits(RouterError):
     _spec_meaning_digest: str = "303c7b5e1b47"
 
 
-class ModelNotFound(RouterError):
-    """No such model. An unknown provider lands here too: both are "that id
-    names nothing".
+class BudgetExceeded(RouterError):
+    """A hard spend cap has been reached.
 
-    ``detail`` carries up to three suggestions drawn from the models the caller
-    is entitled to see. A catalogued id the provider does not currently serve
-    for Comfy also lands here, and the response then carries no suggestions.
+    Returned under ``402``, which it shares with :class:`InsufficientCredits`
+    and is not the same thing: that one says the workspace has run out of
+    credits, this one says a spend cap set on the workspace has been reached,
+    whatever its balance. Re-sending the same call is refused the same way until
+    the cap resets or is raised. A bare ``402`` that names no bucket still reads
+    as :class:`InsufficientCredits`, the plain HTTP meaning of the status.
+
+    :attr:`budget` is the exhausted budget and :attr:`blocking_budgets` every
+    exhausted hard budget, both read off the response body. The identifiers and
+    amounts inside them are visible to the workspace Owner only.
+    """
+
+    error_type = "budget_exceeded"
+    _spec_meaning_digest: str = "946503260fd6"
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        budget: SpendBudgetDetail | None = None,
+        blocking_budgets: Sequence[SpendBudgetDetail] = (),
+        **kw: Any,
+    ) -> None:
+        super().__init__(detail, **kw)
+        self._budget = budget
+        self._blocking_budgets = tuple(blocking_budgets)
+
+    @property
+    def budget(self) -> SpendBudgetDetail | None:
+        """The exhausted budget, or ``None`` when the body did not carry one."""
+        return self._budget
+
+    @property
+    def blocking_budgets(self) -> tuple[SpendBudgetDetail, ...]:
+        """Every exhausted hard budget, visible to the workspace Owner.
+
+        Empty when the body did not carry the list, so an empty tuple does not
+        mean nothing blocked the call.
+        """
+        return self._blocking_budgets
+
+
+class ModelNotFound(RouterError):
+    """No such model Router can run. An unknown provider, an unenrolled id, an
+    id the catalog has retired past its sunset date, and a catalogued id the
+    provider does not currently serve for Comfy all land here: each is "that
+    id names nothing runnable".
+
+    For a retired id, ``detail`` reads ``<id> was retired on <YYYY-MM-DD>; use
+    <successor>`` when a successor is recorded and visible to the caller, or
+    just ``<id> was retired on <YYYY-MM-DD>`` when it is not, instead of a
+    suggestion list. A successor named there is always a live catalog id the
+    call can be re-pointed at. A model whose sunset date is still in the
+    future is not retired: it stays listed and runnable until that date.
+
+    Otherwise ``detail`` carries up to three suggestions drawn from the models
+    the caller is entitled to see, except for a catalogued id the provider does
+    not currently serve for Comfy, whose response carries no suggestions.
+    ``detail`` is display text, not a parse target.
     """
 
     error_type = "model_not_found"
-    _spec_meaning_digest: str = "33ffb0dd68a1"
+    _spec_meaning_digest: str = "6c0e0e327e4d"
+
+
+class ByokCredentialRejected(RouterError):
+    """The provider rejected the key supplied for this call.
+
+    Returned under ``401``; an upstream ``403`` is the same refusal and is
+    returned as this ``401`` too, with the provider's own status on
+    ``X-Comfy-Upstream-Status``. Check the key stored for this provider:
+    sending the same key again will be refused the same way, so do not retry.
+
+    It names the caller's *provider* key, not the caller's Comfy credential
+    (:class:`Unauthorized`, :class:`Forbidden`), and not an outage of the
+    provider (:class:`ProviderError`). The provider's response body is not
+    included.
+    """
+
+    error_type = "byok_credential_rejected"
+    _spec_meaning_digest: str = "1e89db8bfad2"
+
+
+class NoOutput(RouterError):
+    """The model finished without producing the image it was asked for, and
+    named no content policy for it.
+
+    Returned under ``502``: the provider answered successfully and nothing
+    about the request was wrong, so the same request usually succeeds on a
+    retry. ``detail`` names the model's finish reason when the provider gave
+    one. It is not a :class:`ContentPolicyViolation` (whose retry of the same
+    input is pointless) nor a :class:`ProviderError` (the provider failed).
+    Outside the released case below, it says nothing about whether the call
+    was charged.
+
+    The retry should carry a *new* ``Idempotency-Key``: a retry with the same
+    key does not run the request again. The one exception is a synchronous
+    call none of whose attempts was billed -- then the key is released,
+    ``detail`` says so, and a same-key retry does run the request again. On a
+    queued request a resubmit with the same key can be answered with this
+    stored failure instead of running again, so resubmit with a new key there.
+    The SDK's default retry policy does not retry a ``502``, and
+    ``RetryPolicy(retry_possibly_in_flight=True)`` would resend the same key,
+    so it is not the route here either. Calling ``models.run()`` again without
+    an explicit ``idempotency_key=`` mints a fresh key, which is the retry the
+    contract asks for.
+    """
+
+    error_type = "no_output"
+    _spec_meaning_digest: str = "50c7fafd7f86"
+
+
+class PersistOutputsForbidden(RouterError):
+    """A queued submit asked to save its output into the Comfy Cloud
+    workspace (``persist_outputs=true``) from a workspace with zero data
+    retention enabled.
+
+    Saving an output into the workspace would keep it, so such a workspace can
+    never use the option. Returned under ``403``, which it shares with
+    :class:`Forbidden` and :class:`NotEnabled`, and it is neither: not a
+    judgement about the credential and not a rollout state. It does not clear
+    on its own, so do not retry the same submit. Nothing was queued and
+    nothing was charged. Submit again without ``persist_outputs`` to run the
+    request without saving its output, or ask a workspace admin about the
+    workspace's retention setting.
+    """
+
+    error_type = "persist_outputs_forbidden"
+    _spec_meaning_digest: str = "0c4e897cc21c"
 
 
 # -- transport-level buckets -------------------------------------------------
@@ -326,7 +525,11 @@ class Unauthorized(RouterError):
 
 
 class Forbidden(RouterError):
-    """The caller is authenticated but has no access to this model."""
+    """The caller is authenticated but may not do this.
+
+    Raised for no access to a model, and on any route for ``permission_denied``
+    and ``project_frozen``; ``code`` keeps the wire value.
+    """
 
     error_type = "forbidden"
     _spec_meaning_digest: str = "e96ef9663ad4"
@@ -407,10 +610,18 @@ class NotEnabled(RouterError):
     is *not* the same thing, because ``forbidden`` is an entitlement decision
     about the caller while this is a state of the rollout. It is **terminal**:
     do not retry, and do not treat it as an outage.
+
+    The one exception to "about the caller" is the queued submit
+    (:meth:`~comfy_sdk.models.Models.submit`), which also answers
+    ``not_enabled`` for a *model* whose partner answers a generation directly
+    as bytes: that model cannot yet be queued, so it is the model and not the
+    caller that is refused, nothing is queued or charged, and the synchronous
+    route (:meth:`~comfy_sdk.models.Models.run`) runs it instead. On a submit,
+    read ``detail`` before concluding the account is not switched on.
     """
 
     error_type = "not_enabled"
-    _spec_meaning_digest: str = "c4a48688282c"
+    _spec_meaning_digest: str = "571a30cc6ba0"
 
 
 class ServiceUnavailable(RouterError):
@@ -448,18 +659,52 @@ class ServiceUnavailable(RouterError):
     _spec_meaning_digest: str = "28b40d6c0f89"
 
 
+class BudgetCheckUnavailable(RouterError):
+    """A hard spend cap could not be checked, so the call was not run.
+
+    Returned under ``503``; the contract's advice is to retry after the
+    ``Retry-After`` delay, which is carried on ``retry_after``. It is not
+    :class:`BudgetExceeded`: no cap is known to have been reached, the check
+    itself failed.
+
+    Like :class:`ServiceUnavailable`, the SDK does **not** make that retry by
+    default: the retry policy sorts a ``503`` by whether the one
+    ``Idempotency-Key`` is provably spendable again, and no vendored contract
+    says this one releases it. ``RetryPolicy(retry_possibly_in_flight=True)``
+    opts in, keeps the one key across the retry and waits the ``Retry-After``
+    the server named. Calling ``models.run()`` again by hand mints a fresh key;
+    pass the same explicit ``idempotency_key=`` both times instead.
+    """
+
+    error_type = "budget_check_unavailable"
+    _spec_meaning_digest: str = "9461ca3d07cf"
+
+
 class RateLimited(RouterError):
     """The caller has spent an allowance measured over a *window* and must wait
-    for that window to roll.
+    for that window to roll, or the model provider throttled the call before
+    starting any generation.
 
     It shares ``429`` with :class:`ConcurrencyLimitExceeded` and is not the same
     thing: that one clears the moment one of the caller's own in-flight calls
     finishes, so retrying in seconds is right, whereas nothing the caller does
-    drains this one early. ``detail`` names the window.
+    drains this one early. On the Router surface, ``detail`` names the window,
+    and ``Retry-After`` the seconds to wait, carried on ``retry_after``. On a
+    provider's limit, ``X-Comfy-Upstream-Status`` carries the provider's
+    ``429``, and ``Retry-After`` carries the provider's own wait only when it
+    sent one -- so ``retry_after`` can be ``None`` there, and a ``429`` without
+    a pace is not retried by default.
+
+    The window guarantee above is Router's. The v2 jobs/assets gateway raises
+    this same class for ``code == "rate_limited"``, and there it has two causes:
+    usually the account is past its request rate limit, but a v2 route also
+    answers it while a service it depends on is briefly unavailable, so it is
+    not proof the allowance is spent. ``retry_after`` is read from
+    ``Retry-After`` when the response sent one.
     """
 
     error_type = "rate_limited"
-    _spec_meaning_digest: str = "b4ae727df04d"
+    _spec_meaning_digest: str = "24b19c6028a7"
 
 
 # -- queue buckets -----------------------------------------------------------
@@ -515,11 +760,54 @@ class RequestNotFound(RouterError):
     right-id / wrong-model URL the path shape refuses, and it is deliberately
     indistinguishable from a request in another workspace, so a probe with a
     guessed id learns nothing. A request that merely aged out of its retention
-    window is ``410``, not this.
+    window is ``410`` :class:`ResultExpired`, not this.
     """
 
     error_type = "request_not_found"
     _spec_meaning_digest: str = "385112b3cdcf"
+
+
+class QueueBacklogFull(RouterError):
+    """The caller already has too many queued requests waiting to run, so this
+    submit was refused.
+
+    It shares ``429`` with :class:`ConcurrencyLimitExceeded` and is not the same
+    thing: that one is the synchronous route's answer for too many calls in
+    flight at once, whereas the queue accepts a submit at that limit and parks
+    it, and this bucket is the separate bound on how many a caller may leave
+    waiting -- so that parking cannot mean enqueuing without end. It clears as
+    the caller's own queued requests finish, so retry once some of them
+    complete.
+    """
+
+    error_type = "queue_backlog_full"
+    _spec_meaning_digest: str = "50745ff63044"
+
+
+class ResultExpired(RouterError):
+    """The request existed and finished, but its result is no longer stored, so
+    the collect has nothing to return.
+
+    Returned under ``410`` and permanent for that ``request_id``: re-reading
+    answers the same way, so do not retry it. It is deliberately not
+    :class:`RequestNotFound`, which would say the id was never valid and invite
+    re-submitting a generation that has already run. Running the model again
+    means submitting a new request.
+
+    If Comfy could not copy a result's files to its own storage, the result
+    keeps the provider's own short-lived link instead; such a result is served
+    for only 5 minutes after the request finishes and then raises this, so
+    collect it promptly and save the output on your side.
+
+    For a workspace under a zero-data-retention agreement a queued request's
+    result is not kept once delivered: it is removed shortly after the first
+    collect, and an uncollected one is removed after a grace period once the
+    request finishes. There a second collect can raise this, so store the
+    result on your side the first time you collect it.
+    """
+
+    error_type = "result_expired"
+    _spec_meaning_digest: str = "2112732b8fbe"
 
 
 # -- cancel refusals ---------------------------------------------------------
@@ -589,8 +877,12 @@ _BY_CANCEL_REFUSAL: dict[str, type[CancelRefused]] = {
 }
 
 
-#: Every class in the closed set, in the order the error set declares it: the
-#: request-level buckets, then the transport-level ones. The order is the
+#: Every class in the closed set, in the order the error set declares it --
+#: mostly the request-level buckets, then the transport-level ones, but the
+#: spec places ``budget_check_unavailable`` beside ``budget_exceeded`` and
+#: appends ``byok_credential_rejected``, ``no_output`` and
+#: ``persist_outputs_forbidden`` last, so the tier sections above do not
+#: dictate it. The order is the
 #: vendored spec's ``x-comfy-error-types`` order, and
 #: ``tests/test_router_spec_contract.py`` asserts that -- so this tuple cannot
 #: drift from the contract two SDKs generate their surface from.
@@ -600,6 +892,8 @@ ROUTER_EXCEPTIONS: tuple[type[RouterError], ...] = (
     ProviderError,
     ProviderTimeout,
     InsufficientCredits,
+    BudgetExceeded,
+    BudgetCheckUnavailable,
     ModelNotFound,
     Unauthorized,
     Forbidden,
@@ -613,6 +907,11 @@ ROUTER_EXCEPTIONS: tuple[type[RouterError], ...] = (
     Cancelled,
     QueueTimeout,
     RequestNotFound,
+    QueueBacklogFull,
+    ResultExpired,
+    ByokCredentialRejected,
+    NoOutput,
+    PersistOutputsForbidden,
 )
 
 _BY_ERROR_TYPE: dict[str, type[RouterError]] = {cls.error_type: cls for cls in ROUTER_EXCEPTIONS}
@@ -706,10 +1005,18 @@ def error_from_response(
 
     detail: str | None = None
     errors: tuple[ValidationErrorDetail, ...] = ()
+    refusal_code: str | None = None
     if isinstance(body, Mapping):
+        refusal_code = _clean(body.get("code"))
         raw_detail = body.get("detail")
         if isinstance(raw_detail, str):
-            detail = raw_detail or None
+            # Reduced by the same function the array summary and every body
+            # excerpt go through, so one wire body's human-readable text is
+            # bounded, single-line and printable whichever shape carried it.
+            # This is where the string form used to reach `str(exc)` verbatim.
+            # A whitespace-only `detail` now reads as absent and falls to the
+            # status fallback below, matching `comfy_low.error_from_envelope`.
+            detail = clean_body_excerpt(raw_detail)
         elif isinstance(raw_detail, Sequence) and not isinstance(raw_detail, (str, bytes)):
             errors = tuple(
                 _detail_from(entry) for entry in raw_detail if isinstance(entry, Mapping)
@@ -726,13 +1033,16 @@ def error_from_response(
     if detail is None:
         detail = f"HTTP {http_status}"
 
-    return exception_for(error_type)(
+    cls = exception_for(error_type)
+    return cls(
         detail,
         error_type=error_type,
         http_status=http_status,
         request_id=request_id,
         retry_after=retry_after,
         errors=errors,
+        refusal_code=refusal_code,
+        **_budget_kwargs(cls, *raw_budgets(body)),
     )
 
 
@@ -773,7 +1083,10 @@ def error_from_completion(
     detail: str | None = None
     raw_detail = payload.get("detail")
     if isinstance(raw_detail, str):
-        detail = raw_detail or None
+        # Bounded and made printable like the response path's string form (see
+        # `error_from_response`): a completion body is as server-controlled as
+        # a response body, and its `detail` lands in the same displayed place.
+        detail = clean_body_excerpt(raw_detail)
     elif isinstance(raw_detail, Sequence) and not isinstance(raw_detail, (str, bytes)):
         errors = tuple(_detail_from(entry) for entry in raw_detail if isinstance(entry, Mapping))
         # One summariser across both surfaces (see `error_from_response`), so the
@@ -783,7 +1096,8 @@ def error_from_completion(
     if detail is None:
         detail = f"the request completed with error_type {error_type!r}"
 
-    return exception_for(error_type)(
+    cls = exception_for(error_type)
+    return cls(
         detail,
         error_type=error_type,
         # Filtered, not merely stripped, and by the same function
@@ -793,6 +1107,7 @@ def error_from_completion(
         request_id=clean_request_id(request_id),
         retry_after=retry_after,
         errors=errors,
+        **_budget_kwargs(cls, *raw_budgets(payload)),
     )
 
 
@@ -863,6 +1178,48 @@ def _detail_from(entry: Mapping[str, Any]) -> ValidationErrorDetail:
     )
 
 
+def _budget_from(entry: Mapping[str, Any]) -> SpendBudgetDetail:
+    """One ``RouterSpendBudgetDetail``, tolerating a missing or wrongly-typed field.
+
+    Every field is optional here, for the reason :func:`_detail_from` gives.
+    """
+
+    def text(name: str) -> str | None:
+        value = entry.get(name)
+        return value if isinstance(value, str) else None
+
+    def integer(name: str) -> int | None:
+        value = entry.get(name)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    return SpendBudgetDetail(
+        scope_kind=text("scope_kind") or "",
+        resets_at=text("resets_at") or "",
+        set_by=text("set_by") or "",
+        id=text("id"),
+        scope_id=text("scope_id"),
+        mode=text("mode"),
+        limit_micro_usd=integer("limit_micro_usd"),
+        spent_micro_usd=integer("spent_micro_usd"),
+        limit_credits=integer("limit_credits"),
+        spent_credits=integer("spent_credits"),
+    )
+
+
+def _budget_kwargs(
+    cls: type[ComfyError],
+    budget: Mapping[str, Any] | None,
+    blocking_budgets: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """:class:`BudgetExceeded`'s extra arguments, and none for any other class."""
+    if not issubclass(cls, BudgetExceeded):
+        return {}
+    return {
+        "budget": None if budget is None else _budget_from(budget),
+        "blocking_budgets": tuple(_budget_from(entry) for entry in blocking_budgets),
+    }
+
+
 __all__ = [
     "CANCEL_REFUSALS",
     "ERROR_TYPE_HEADER",
@@ -871,6 +1228,9 @@ __all__ = [
     "ROUTER_ERROR_TYPES",
     "ROUTER_EXCEPTIONS",
     "AlreadyCompleted",
+    "BudgetCheckUnavailable",
+    "BudgetExceeded",
+    "ByokCredentialRejected",
     "CancelRefused",
     "Cancelled",
     "ClientDisconnected",
@@ -883,14 +1243,19 @@ __all__ = [
     "InternalError",
     "InvalidInput",
     "ModelNotFound",
+    "NoOutput",
     "NotEnabled",
+    "PersistOutputsForbidden",
     "ProviderError",
     "ProviderTimeout",
+    "QueueBacklogFull",
     "QueueTimeout",
     "RateLimited",
     "RequestNotFound",
+    "ResultExpired",
     "RouterError",
     "ServiceUnavailable",
+    "SpendBudgetDetail",
     "Unauthorized",
     "ValidationErrorDetail",
     "error_from_completion",

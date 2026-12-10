@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
@@ -43,6 +43,14 @@ class ServerState:
     content_bytes: bytes = b"\x89PNG-stub-output-bytes-0123456789"
     # Require an Authorization header (Cloud/serverless).
     require_auth: bool = False
+    # When set, every authenticated GET/POST/PUT/DELETE answers 403
+    # `sso_required` (HEAD is unaffected: it has no body to carry it) — the
+    # gateway's refusal of a personal key whose account an SSO organization
+    # holds. `{"organization_id": "org_..."}` sends the org beside `code`
+    # inside `error`; `{"organization_id": None}` omits it, as the gateway does
+    # when it does not know the org. (Named after the TypeScript stub's
+    # `ssoRequired` knob so the two stubs stay scenario-for-scenario.)
+    sso_required: dict | None = None
     # POST /jobs returns 429 queue_full this many times before succeeding.
     queue_full_times: int = 0
     # Like `queue_full_times`, but the 429 carries no Retry-After header at
@@ -63,6 +71,34 @@ class ServerState:
     retryable_429_code: str = "deployment_not_ready"
     # POST /jobs returns this error envelope (status, code) instead of 201.
     job_error: tuple[int, str] | None = None
+    # The message that envelope carries; None means a generic one.
+    job_error_message: str | None = None
+    # The `metadata` every job answer reports (GET /jobs/{id}, the cancel, and
+    # the submit, which otherwise echoes what was sent), served exactly as
+    # given, so a test can send a shape the SDK did not ask for. None omits the
+    # field, as the server does for a job with no labels.
+    job_metadata: Any = None
+    # GET /jobs (the list): one entry per page, each a list of list items, or
+    # None for a page with no `jobs` key at all. Page i carries `next_cursor`
+    # "page-{i+1}" unless it is the last.
+    job_list_pages: list[list[dict[str, Any]] | None] = field(default_factory=lambda: [[]])
+    # GET /jobs answers 200 with this JSON body, exactly as given, instead of a
+    # page built from job_list_pages; None serves the pages.
+    job_list_body: Any = None
+    # GET /jobs answers this (status, code, message) instead of a page.
+    job_list_error: tuple[int, str, str] | None = None
+    # GET /jobs answers 429 `rate_limited` with `Retry-After:
+    # job_list_retry_after` (no header when None) to the requests at these
+    # 0-based arrival indexes.
+    job_list_429_at: set[int] = field(default_factory=set)
+    job_list_retry_after: str | None = "0"
+    # GET /jobs answers the request at each 0-based arrival index with this
+    # `next_cursor`, exactly as given, instead of the page's own.
+    job_list_next_cursor_at: dict[int, Any] = field(default_factory=dict)
+    # The raw path (with query) and the parsed query string of every GET /jobs,
+    # in arrival order.
+    job_list_paths: list[str] = field(default_factory=list)
+    job_list_queries: list[dict[str, list[str]]] = field(default_factory=list)
     # GET /jobs/{id} answers 404 job_not_found instead of the job.
     job_not_found: bool = False
     # GET /jobs/{id}/events answers this (status, code) instead of connecting.
@@ -71,13 +107,38 @@ class ServerState:
     polls_to_succeed: int = 1
     # Terminal status the job reaches.
     terminal_status: str = "succeeded"
+    # The `error` object every job answer reports while its status is `failed`
+    # (the poll, the submit and cancel snapshots). The stream's own status frame
+    # never carries it: the contract's `StatusEvent` declares only `status` and
+    # `queue_position`. `None` is a failed job with no error detail.
+    job_failure: dict[str, Any] | None = None
+    # Status the POST /jobs and POST /jobs/{id}/cancel snapshots report.
+    submit_status: str = "queued"
+    cancel_status: str = "canceling"
+    # GET /jobs/{id}/logs answers 200 with this body, or 204 when `None`, with
+    # `No-Log-Reason` set to `job_logs_no_reason` when that is given.
+    job_logs: dict[str, Any] | None = None
+    job_logs_no_reason: str | None = None
+    # Every path GET /jobs/{id}/logs was asked for, in arrival order.
+    job_logs_paths: list[str] = field(default_factory=list)
     # SSE behavior: "reconnect" drops the first stream before terminal;
     # "stall" sends a couple frames then holds the connection open, silent
-    # (a "zombie": no terminal, no close) for `stall_seconds`.
+    # (a "zombie": no terminal, no close) for `stall_seconds`; "drop" answers
+    # every connection 200 and closes it without a terminal — with no frames,
+    # or with the on-connect status/progress snapshot if `sse_drop_snapshot` —
+    # and the connection numbered `sse_hold_on_connect` (if set) holds open for
+    # `sse_hold_seconds` before closing.
     sse_mode: str = "normal"
+    sse_drop_snapshot: bool = False
+    sse_hold_on_connect: int | None = None
+    sse_hold_seconds: float = 0.0
     stall_seconds: float = 2.0
     # GET /jobs/{id}/events answers 501 not_implemented — a surface without SSE.
     events_not_implemented: bool = False
+    # When set, GET /jobs/{id}/events sends one `running` status frame and then
+    # the terminal `error` frame carrying this code, and closes — the server
+    # ending the stream for a reason other than the job finishing.
+    sse_error_frame_code: str | None = None
     # If set, GET /assets/{id}/content responds 302 to this URL instead of
     # serving bytes directly (simulates a signed-URL redirect to another host).
     redirect_content_to: str | None = None
@@ -122,6 +183,21 @@ class ServerState:
     # interstitial served under a 200, a response truncated mid-stream. The
     # generation ran and was billed; only the result is unreadable.
     model_run_undecodable_body: bool = False
+    # The Content-Type that undecodable body is served under. `application/json`
+    # by default, because that is the case that is still an ERROR: the response
+    # promised a JSON document and did not deliver one. Point it at `text/html`
+    # and the same body is instead a success carrying non-JSON bytes, which is
+    # what the run route's `*/*` branch says to do with it — the SDK cannot tell
+    # a proxy's interstitial from a partner's native text output, and on this
+    # route the contract says the body is the partner's.
+    model_run_undecodable_content_type: str = "application/json"
+    # Answer a successful run with these raw bytes under
+    # `model_run_binary_content_type` instead of `model_run_result` as JSON —
+    # the ElevenLabs-shaped direct-return binary 200. `None` serves JSON.
+    model_run_binary_body: bytes | None = None
+    # Content-Type for `model_run_binary_body`. `None` sends no Content-Type
+    # header at all, which is the header-stripping-intermediary case.
+    model_run_binary_content_type: str | None = "audio/mpeg"
     # Model the deployment `retry_possibly_in_flight` exists for: one that
     # *replays* a repeated Idempotency-Key rather than rejecting it, so a key
     # is released rather than claimed when a request fails 5xx. Default False
@@ -151,8 +227,10 @@ class ServerState:
     # 409). `None` sends no header at all, which is the same failure the policy
     # must *not* retry.
     model_run_retry_after: str | None = None
-    # Sent as X-Comfy-Request-Id alongside a failed run. `None` sends no header,
-    # which is the response an intermediary that never reached the router gives.
+    # Sent as X-Comfy-Request-Id on a model run's answer, success or failure —
+    # Router stamps it on both, and `BinaryResult.request_id` is read off a
+    # success. `None` sends no header, which is the response an intermediary
+    # that never reached the router gives.
     model_run_request_id: str | None = None
     # Extra response headers stamped on a SUCCESSFUL model run, for the
     # disclosure headers the body cannot carry (X-Comfy-Credits-Used,
@@ -174,6 +252,12 @@ class ServerState:
     # fronted by Router, so this is the shape a real deployment's 504 arrives
     # in, and the bucket-keyed collect rule has to read it.
     model_run_router_error_shape: bool = False
+    # The human-readable string a failed run answers with, in place of the
+    # generated `model run error <code>`. Exists so a test can send the kind of
+    # string a server, a proxy or a provider actually can -- one carrying
+    # control characters, escape sequences or kilobytes of padding -- and watch
+    # what the SDK hands a caller after the whole parse chain has run on it.
+    model_run_error_detail: str | None = None
     # Answer the model run with Router's *per-field* validation failure: a
     # `422` whose body is `{"detail": [...]}` -- this list, verbatim -- with the
     # coarse bucket on `X-Comfy-Error-Type` and no `error_type` in the body,
@@ -184,6 +268,58 @@ class ServerState:
     model_run_validation_detail: list[Any] | None = None
     # The bucket sent on `X-Comfy-Error-Type` alongside it.
     model_run_validation_error_type: str = "invalid_input"
+    # The queue handoff: a run that sends `Prefer: respond-async` is answered
+    # 202 with a queue handle (addressing `queue_request_id`, so the queued
+    # status/result knobs below drive the poll) instead of the finished 200.
+    # Off models a deployment with the handoff flag off, or a model not on its
+    # allowlist: the preference is ignored and the run answers 200 as always.
+    model_run_handoff: bool = False
+    # Whether that 202 echoes `Preference-Applied: respond-async`. False is a
+    # 202 that does not say it is the handoff the caller asked for.
+    model_run_handoff_preference_applied: bool = True
+
+    # --- model discovery: GET /v2/models and .../openapi.json ---
+    # Catalog pages keyed by the `cursor` that fetches them (`None` is the first
+    # page). Each value is the whole response body, so a test states the
+    # paging facts (`has_more`, `next_cursor`, `limit`) it is about.
+    catalog_pages: dict[str | None, dict[str, Any]] = field(
+        default_factory=lambda: {
+            None: {
+                "data": [
+                    {
+                        "id": "bfl/flux-2-pro",
+                        "provider": "bfl",
+                        "model": "flux-2-pro",
+                        "billing": {"charges_on_policy_rejection": "unknown"},
+                    }
+                ],
+                "has_more": False,
+                "next_cursor": None,
+                "limit": 20,
+            }
+        }
+    )
+    # (status, code) answered instead of a catalog page.
+    catalog_error: tuple[int, str] | None = None
+    # Catalog requests answered 429 rate_limited (Retry-After: 1) before one is
+    # served — the transient path the client's retry policy rides out.
+    catalog_fail_times: int = 0
+    # Every catalog request's decoded query, in arrival order.
+    catalog_queries: list[dict[str, list[str]]] = field(default_factory=list)
+    # The document `.../openapi.json` serves, and the ETag it is served under.
+    schema_document: dict[str, Any] = field(
+        default_factory=lambda: {"openapi": "3.1.0", "info": {"title": "bfl/flux-2-pro"}}
+    )
+    schema_etag: str = '"schema-v1"'
+    # Models the schema route knows; any other id answers 404 model_not_found.
+    schema_models: set[str] = field(default_factory=lambda: {"bfl/flux-2-pro"})
+    # (status, code) answered instead of the document, for every model.
+    schema_error: tuple[int, str] | None = None
+    # Raw request path and If-None-Match of every schema request.
+    schema_paths: list[str] = field(default_factory=list)
+    schema_if_none_match: list[str | None] = field(default_factory=list)
+    # The `X-Comfy-Request-Id` both discovery routes stamp on their answers.
+    discovery_request_id: str = "req_discovery_01"
 
     # --- the queued model surface (submit / status / result / cancel) ---
     # POST .../requests answers this status with a body naming a request id.
@@ -199,8 +335,19 @@ class ServerState:
     # Answer the submit with a body carrying no `request_id` at all — accepted
     # work the caller has no way to reach.
     queue_submit_omits_request_id: bool = False
+    # The 201's `estimate` object, sent verbatim (so a test can send a malformed
+    # one). None omits the field, as Router does on an idempotent replay or
+    # with the cost estimate off for the caller.
+    queue_submit_estimate: Any = None
+    # `X-Comfy-Router-Dropped-Params` on the 201, verbatim; None sends no header.
+    queue_submit_dropped_params: str | None = None
+    # Extra members of the body of a `queue_submit_error` refusal.
+    queue_submit_error_body: dict[str, Any] = field(default_factory=dict)
     # The id the queue hands back, and the one every later route answers for.
     queue_request_id: str = "req_stub_01"
+    # Sent as `X-Comfy-Request-Id` on the queue result route's 200 — a real
+    # Router stamps one on every response, distinct from the run request's.
+    queue_result_request_id: str | None = None
     # Status polls that report a non-terminal state before the request reaches
     # COMPLETED. 0 means the very first poll is already complete.
     queue_polls_to_complete: int = 2
@@ -218,6 +365,10 @@ class ServerState:
     # (status, code) each of those answers with. Checked *before*
     # `queue_status_error`, exactly as `model_run_fail_times` is.
     queue_status_fail_times: int = 0
+    # Seconds a status poll holds the connection before answering — a stalled
+    # read, so a test can tell whether the poll carried an HTTP timeout.
+    queue_status_delay: float = 0.0
+    queue_result_delay: float = 0.0
     queue_status_transient_error: tuple[int, str] = (429, "rate_limited")
     # Retry-After sent alongside a transient status failure.
     queue_status_transient_retry_after: str | None = "1"
@@ -239,6 +390,13 @@ class ServerState:
             "seed": 7,
         }
     )
+    # Answer a completed result with these raw bytes under
+    # `queue_result_binary_content_type` instead of `queue_result` as JSON —
+    # the queued sibling of `model_run_binary_body`. `None` serves JSON.
+    queue_result_binary_body: bytes | None = None
+    # Content-Type for `queue_result_binary_body`. `None` sends no Content-Type
+    # header at all, which is the header-stripping-intermediary case.
+    queue_result_binary_content_type: str | None = "audio/mpeg"
     # Status code for the cancel response; 204 exercises the empty-body path.
     queue_cancel_status: int = 200
     # Cancels that answer a transient failure (status, code) before one is
@@ -292,6 +450,20 @@ class ServerState:
     # `None` before any request; `""` if a request arrived without one.
     last_auth_header: str | None = None
     last_user_agent: str | None = None
+    # X-Comfy-Project-ID on the most recent request (any method, HEAD
+    # included): `None` before any request or when the header was absent.
+    last_project_header: str | None = None
+    # (method, path, X-Comfy-Project-ID or None) for every request, in order.
+    project_headers: list[tuple[str, str, str | None]] = field(default_factory=list)
+    # Every /api/v2/projects* request as (method, raw path, parsed JSON body).
+    project_requests: list[tuple[str, str, Any]] = field(default_factory=list)
+    # When set, every /api/v2/projects* route answers this
+    # (status, code, message, details-or-None) envelope instead.
+    projects_error: tuple[int, str, str, dict | None] | None = None
+    # When set, POST /jobs answers 307 to this URL instead of creating a job.
+    jobs_redirect_to: str | None = None
+    # When set, POST /assets/from-hash answers this (status, code) error.
+    from_hash_error: tuple[int, str] | None = None
     model_run_count: int = 0
     # The raw JSON body of the last model run — the partner model's *native*
     # input, with no `{model, arguments}` envelope around it, exactly as Router
@@ -314,12 +486,27 @@ class ServerState:
     # Idempotency-Key -> the result recorded for it under
     # `model_run_replays_lost_result`, served verbatim to a later request
     # presenting the same key.
-    model_run_replay_store: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #
+    # The whole answer is recorded, not just the JSON payload: `(payload,
+    # binary_body, binary_content_type)` as they stood when the generation
+    # completed. A replay has to serve *that record* rather than re-read the
+    # knobs, or a test asserting the recorded result came back would pass even
+    # with the per-key record wrong or empty -- on the one path where serving
+    # the wrong record means double-billing.
+    model_run_replay_store: dict[str, tuple[dict[str, Any], bytes | None, str | None]] = field(
+        default_factory=dict
+    )
     # How many times the model actually *ran*, as distinct from how many
     # requests arrived (`model_run_count`). A replay serves a recorded result
     # and does not increment this, which is what lets a test tell a real replay
     # apart from a second generation that merely returns an equal payload.
     model_run_generations: int = 0
+    # The `Prefer` header of every model run, in arrival order (`None` records
+    # a run that sent none) — the header the default path must never send.
+    model_run_prefer_headers: list[str | None] = field(default_factory=list)
+    # Keys whose run was handed off, so a resend under one — with or without
+    # `Prefer` — replays that 202 rather than starting a second generation.
+    model_run_handoff_keys: set[str] = field(default_factory=set)
     queue_submit_count: int = 0
     queue_status_count: int = 0
     # Status polls that were actually *answered with a queue state*, as
@@ -359,8 +546,14 @@ def _asset_json(asset_id: str, hash_: str, created_new: bool, size: int) -> dict
     }
 
 
-def _job_json(job_id: str, status: str, outputs: list[dict] | None = None) -> dict:
-    return {
+def _job_json(
+    job_id: str,
+    status: str,
+    outputs: list[dict] | None = None,
+    metadata: Any = None,
+    error: dict[str, Any] | None = None,
+) -> dict:
+    job = {
         "id": job_id,
         "status": status,
         "created_at": "2026-07-10T18:20:00Z",
@@ -370,7 +563,7 @@ def _job_json(job_id: str, status: str, outputs: list[dict] | None = None) -> di
         "queue_position": 0,
         "progress": None,
         "outputs": outputs or [],
-        "error": None,
+        "error": error,
         "metrics": {"queue_ms": 9000, "execution_ms": None},
         "urls": {
             "self": f"/api/v2/jobs/{job_id}",
@@ -378,6 +571,9 @@ def _job_json(job_id: str, status: str, outputs: list[dict] | None = None) -> di
             "cancel": f"/api/v2/jobs/{job_id}/cancel",
         },
     }
+    if metadata is not None:
+        job["metadata"] = metadata
+    return job
 
 
 def _output_json(node_id: str, asset_id: str) -> dict:
@@ -398,6 +594,9 @@ _OUTPUT = _output_json("13", "asset_out_01")
 
 
 def _make_handler(state: ServerState):
+    def _failure_of(status: str) -> dict[str, Any] | None:
+        return state.job_failure if status == "failed" else None
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a: Any) -> None:
             pass
@@ -424,12 +623,25 @@ def _make_handler(state: ServerState):
             self.end_headers()
             self.wfile.write(body)
 
-        def _raw(self, status: int, body: bytes, content_type: str) -> None:
+        def _raw(
+            self,
+            status: int,
+            body: bytes,
+            content_type: str | None,
+            headers: dict | None = None,
+        ) -> None:
             """A response whose body is *not* JSON — the case a client that
-            calls ``.json()`` unguarded on a success status falls over on."""
+            calls ``.json()`` unguarded on a success status falls over on.
+
+            ``content_type=None`` sends **no** ``Content-Type`` header at all,
+            which is a real shape (an intermediary that strips it) and the one a
+            client branching on the header has nothing to branch on."""
             self.send_response(status)
-            self.send_header("Content-Type", content_type)
+            if content_type is not None:
+                self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
@@ -442,9 +654,67 @@ def _make_handler(state: ServerState):
             # not — attached to a given request.
             state.last_auth_header = self.headers.get("Authorization", "")
             state.last_user_agent = self.headers.get("User-Agent", "")
+            self._record_project_header()
             if not state.require_auth:
                 return True
             return bool(state.last_auth_header)
+
+        def _record_project_header(self) -> None:
+            value = self.headers.get("X-Comfy-Project-ID")
+            state.last_project_header = value
+            state.project_headers.append((self.command, self.path, value))
+
+        def _serve_projects(self) -> bool:
+            """Answer an /api/v2/projects* route; ``True`` if the path was one."""
+            path = urlsplit(self.path).path
+            if not path.startswith("/api/v2/projects"):
+                return False
+            raw = self._read_body()
+            body = json.loads(raw) if raw else None
+            state.project_requests.append((self.command, self.path, body))
+            if state.projects_error is not None:
+                status, code, message, details = state.projects_error
+                error: dict[str, Any] = {"code": code, "message": message}
+                if details is not None:
+                    error["details"] = details
+                self._json(status, {"error": error})
+                return True
+            project = {"id": "p-1", "name": "Alpha", "description": None, "created_by": "u-0"}
+            if path == "/api/v2/projects" and self.command == "GET":
+                quota = {"max_active": 5, "active": 1, "can_create": True}
+                self._json(200, {"projects": [project], "quota": quota, "projects_in_use": 1})
+            elif path == "/api/v2/projects" and self.command == "POST":
+                self._json(201, {**project, "id": "p-new", **(body or {})})
+            elif (m := re.fullmatch(r"/api/v2/projects/([^/]+)", path)) and self.command == "GET":
+                self._json(200, {**project, "id": unquote(m.group(1))})
+            elif re.fullmatch(r"/api/v2/projects/[^/]+/members", path) and self.command == "GET":
+                members = [{"user_id": "u-0", "role": "project_admin", "email": "a@example.com"}]
+                self._json(200, {"members": members, "workspace_access": []})
+            elif m := re.fullmatch(r"/api/v2/projects/[^/]+/members/([^/]+)", path):
+                if self.command == "PUT":
+                    self._json(200, {"user_id": unquote(m.group(1)), **(body or {})})
+                elif self.command == "DELETE":
+                    self.send_response(204)
+                    self.end_headers()
+                else:
+                    self._err(405, "method_not_allowed")
+            else:
+                self._err(404, "not_found")
+            return True
+
+        def _sso_refused(self) -> bool:
+            """Answer 403 ``sso_required`` if the knob is set; ``True`` if it did."""
+            if state.sso_required is None:
+                return False
+            error = {
+                "code": "sso_required",
+                "message": "This account signs in with your organization's single sign-on",
+            }
+            organization_id = state.sso_required.get("organization_id")
+            if organization_id is not None:
+                error["organization_id"] = organization_id
+            self._json(403, {"error": error})
+            return True
 
         def _read_body(self) -> bytes:
             n = int(self.headers.get("Content-Length", 0))
@@ -452,6 +722,7 @@ def _make_handler(state: ServerState):
 
         # -- HEAD --
         def do_HEAD(self) -> None:
+            self._record_project_header()
             m = re.match(r"/api/v2/assets/by-hash/(.+)$", self.path)
             if m:
                 state.head_count += 1
@@ -467,6 +738,10 @@ def _make_handler(state: ServerState):
             if not self._auth_ok():
                 self._err(401, "unauthorized", "no key")
                 return
+            if self._sso_refused():
+                return
+            if self._serve_projects():
+                return
             m = re.match(r"/api/v2/assets/([^/]+)$", self.path)
             if m:
                 state.delete_count += 1
@@ -480,6 +755,10 @@ def _make_handler(state: ServerState):
         def do_GET(self) -> None:
             if not self._auth_ok():
                 self._err(401, "unauthorized", "no key")
+                return
+            if self._sso_refused():
+                return
+            if self._serve_projects():
                 return
 
             m = re.match(r"/api/v2/assets/([^/]+)/content$", self.path)
@@ -511,6 +790,18 @@ def _make_handler(state: ServerState):
             if m:
                 self._serve_queue_result(m.group(3))
                 return
+            # Comfy Router's discovery routes — the catalog (query-string
+            # paged) and one model's schema document.
+            if urlsplit(self.path).path == "/v2/models":
+                self._serve_catalog()
+                return
+            m = re.match(r"/v2/models/([^/]+)/([^/]+)/openapi\.json$", self.path)
+            if m:
+                self._serve_schema(unquote(m.group(1)), unquote(m.group(2)))
+                return
+            if urlsplit(self.path).path == "/api/v2/jobs":
+                self._serve_job_list()
+                return
             m = re.match(r"/api/v2/jobs/([^/]+)/events$", self.path)
             if m:
                 self._serve_events(m.group(1))
@@ -518,6 +809,9 @@ def _make_handler(state: ServerState):
             m = re.match(r"/api/v2/jobs/([^/]+)/workflow$", self.path)
             if m:
                 self._serve_job_workflow(m.group(1))
+                return
+            if re.match(r"/api/v2/jobs/([^/]+)/logs$", self.path):
+                self._serve_job_logs()
                 return
             m = re.match(r"/api/v2/jobs/([^/]+)$", self.path)
             if m:
@@ -568,7 +862,54 @@ def _make_handler(state: ServerState):
             else:
                 status = "running"
                 outputs = []
-            self._json(200, _job_json(job_id, status, outputs))
+            self._json(
+                200,
+                _job_json(job_id, status, outputs, state.job_metadata, _failure_of(status)),
+            )
+
+        def _serve_job_logs(self) -> None:
+            state.job_logs_paths.append(self.path)
+            if state.job_not_found:
+                self._err(404, "job_not_found", "no such job")
+                return
+            if state.job_logs is not None:
+                self._json(200, state.job_logs)
+                return
+            self.send_response(204)
+            if state.job_logs_no_reason is not None:
+                self.send_header("No-Log-Reason", state.job_logs_no_reason)
+            self.end_headers()
+
+        def _serve_job_list(self) -> None:
+            query = parse_qs(urlsplit(self.path).query)
+            arrival = len(state.job_list_queries)
+            state.job_list_paths.append(self.path)
+            state.job_list_queries.append(query)
+            if state.job_list_error is not None:
+                status, code, message = state.job_list_error
+                self._err(status, code, message)
+                return
+            if arrival in state.job_list_429_at:
+                retry_after = state.job_list_retry_after
+                self._json(
+                    429,
+                    {"error": {"code": "rate_limited", "message": "slow down"}},
+                    headers={"Retry-After": retry_after} if retry_after is not None else None,
+                )
+                return
+            if state.job_list_body is not None:
+                self._json(200, state.job_list_body)
+                return
+            cursor = query.get("cursor", ["page-0"])[0]
+            index = int(cursor.removeprefix("page-"))
+            page: dict[str, Any] = {}
+            if state.job_list_pages[index] is not None:
+                page["jobs"] = state.job_list_pages[index]
+            if index + 1 < len(state.job_list_pages):
+                page["next_cursor"] = f"page-{index + 1}"
+            if arrival in state.job_list_next_cursor_at:
+                page["next_cursor"] = state.job_list_next_cursor_at[arrival]
+            self._json(200, page)
 
         def _serve_job_workflow(self, job_id: str) -> None:
             if state.job_workflow_not_found:
@@ -596,6 +937,21 @@ def _make_handler(state: ServerState):
                 self.wfile.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())
                 self.wfile.flush()
 
+            if state.sse_error_frame_code is not None:
+                frame("status", {"status": "running"})
+                frame(
+                    "error",
+                    {"error": {"code": state.sse_error_frame_code, "message": "Stream ended"}},
+                )
+                return
+            if state.sse_mode == "drop":
+                if state.sse_drop_snapshot:
+                    frame("status", {"status": "running"})
+                    frame("progress", {"value": 0.4, "nodes_done": 4, "nodes_total": 10})
+                if state.events_connect_count == state.sse_hold_on_connect:
+                    # Event.wait, not time.sleep: tests fake out time.sleep.
+                    threading.Event().wait(state.sse_hold_seconds)
+                return
             if state.sse_mode == "reconnect" and state.events_connect_count == 1:
                 # First connection: a progress frame, then drop without terminal.
                 frame("progress", {"value": 0.4, "nodes_done": 4, "nodes_total": 10})
@@ -620,6 +976,11 @@ def _make_handler(state: ServerState):
                 self._read_body()
                 self._err(401, "unauthorized", "no key")
                 return
+            if self._sso_refused():
+                self._read_body()
+                return
+            if self._serve_projects():
+                return
             # Comfy Router's queue cancel is a PUT (the contract's
             # `cancelRouterModelRequest`), so it is served here and nowhere
             # else: a POST to the same path is the wrong verb and gets a 404
@@ -636,6 +997,11 @@ def _make_handler(state: ServerState):
             if not self._auth_ok():
                 self._read_body()
                 self._err(401, "unauthorized", "no key")
+                return
+            if self._sso_refused():
+                self._read_body()
+                return
+            if self._serve_projects():
                 return
 
             if self.path == "/api/v2/assets":
@@ -662,7 +1028,13 @@ def _make_handler(state: ServerState):
                 return
             m = re.match(r"/api/v2/jobs/([^/]+)/cancel$", self.path)
             if m:
-                self._json(200, _job_json(m.group(1), "canceling"))
+                status = state.cancel_status
+                self._json(
+                    200,
+                    _job_json(
+                        m.group(1), status, metadata=state.job_metadata, error=_failure_of(status)
+                    ),
+                )
                 return
             self._read_body()
             self._err(404, "not_found")
@@ -679,7 +1051,10 @@ def _make_handler(state: ServerState):
         def _post_from_hash(self) -> None:
             state.from_hash_count += 1
             body = json.loads(self._read_body() or b"{}")
-            if body.get("hash") in state.known_hashes:
+            if state.from_hash_error is not None:
+                status, code = state.from_hash_error
+                self._err(status, code, "refused")
+            elif body.get("hash") in state.known_hashes:
                 self._json(201, _asset_json("asset_dedup_01", body["hash"], False, 33))
             else:
                 self._err(404, "blob_not_found", "no such blob")
@@ -699,16 +1074,26 @@ def _make_handler(state: ServerState):
                 return
             if state.queue_submit_error:
                 status, code = state.queue_submit_error
-                self._router_err(status, code)
+                self._router_err(status, code, extra=state.queue_submit_error_body)
                 return
             body: dict[str, Any] = {"status": state.queue_pending_status}
             if not state.queue_submit_omits_request_id:
                 body["request_id"] = state.queue_request_id
-            self._json(state.queue_submit_status, body)
+            if state.queue_submit_estimate is not None:
+                body["estimate"] = state.queue_submit_estimate
+            headers = (
+                {"X-Comfy-Router-Dropped-Params": state.queue_submit_dropped_params}
+                if state.queue_submit_dropped_params is not None
+                else None
+            )
+            self._json(state.queue_submit_status, body, headers=headers)
 
         def _serve_queue_status(self, request_id: str) -> None:
             state.queue_status_count += 1
             state.queue_paths.append(self.path)
+            if state.queue_status_delay:
+                # Event.wait, not time.sleep: tests fake out time.sleep.
+                threading.Event().wait(state.queue_status_delay)
             if state.queue_status_fail_times > 0:
                 state.queue_status_fail_times -= 1
                 status, code = state.queue_status_transient_error
@@ -749,7 +1134,14 @@ def _make_handler(state: ServerState):
 
         def _serve_queue_result(self, request_id: str) -> None:
             state.queue_result_count += 1
+            if state.queue_result_delay:
+                threading.Event().wait(state.queue_result_delay)
             state.queue_paths.append(self.path)
+            if state.queue_result_binary_body is not None:
+                self._raw(
+                    200, state.queue_result_binary_body, state.queue_result_binary_content_type
+                )
+                return
             if state.queue_result_raw is not None:
                 self._json(200, state.queue_result_raw)
                 return
@@ -764,7 +1156,15 @@ def _make_handler(state: ServerState):
                     },
                 )
                 return
-            self._json(200, {**state.queue_result, **state.queue_result_extra})
+            self._json(
+                200,
+                {**state.queue_result, **state.queue_result_extra},
+                headers=(
+                    {"X-Comfy-Request-Id": state.queue_result_request_id}
+                    if state.queue_result_request_id
+                    else None
+                ),
+            )
 
         def _put_queue_cancel(self, request_id: str) -> None:
             state.queue_cancel_count += 1
@@ -794,14 +1194,64 @@ def _make_handler(state: ServerState):
                 },
             )
 
+        def _serve_catalog(self) -> None:
+            query = parse_qs(urlsplit(self.path).query)
+            state.catalog_queries.append(query)
+            if state.catalog_fail_times > 0:
+                state.catalog_fail_times -= 1
+                self._router_err(429, "rate_limited", retry_after="1")
+                return
+            if state.catalog_error:
+                status, code = state.catalog_error
+                self._router_err(status, code)
+                return
+            cursor = query.get("cursor", [None])[0]
+            if cursor not in state.catalog_pages:
+                self._router_err(400, "invalid_input", "unknown cursor")
+                return
+            self._json(
+                200,
+                state.catalog_pages[cursor],
+                headers={"X-Comfy-Request-Id": state.discovery_request_id},
+            )
+
+        def _serve_schema(self, provider: str, model: str) -> None:
+            state.schema_paths.append(self.path)
+            state.schema_if_none_match.append(self.headers.get("If-None-Match"))
+            if state.schema_error:
+                status, code = state.schema_error
+                self._router_err(status, code)
+                return
+            if f"{provider}/{model}" not in state.schema_models:
+                self._router_err(404, "model_not_found", "no such model")
+                return
+            headers = {
+                "X-Comfy-Request-Id": state.discovery_request_id,
+                "ETag": state.schema_etag,
+                "Cache-Control": "public, max-age=300",
+            }
+            if self.headers.get("If-None-Match") == state.schema_etag:
+                self.send_response(304)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                return
+            self._json(200, state.schema_document, headers=headers)
+
         def _router_err(
-            self, status: int, code: str, message: str = "err", retry_after: str | None = None
+            self,
+            status: int,
+            code: str,
+            message: str = "err",
+            retry_after: str | None = None,
+            extra: dict[str, Any] | None = None,
         ) -> None:
             """Router's own error shape: the bucket on the header and in the body."""
             headers = {"X-Comfy-Error-Type": code}
             if retry_after:
                 headers["Retry-After"] = retry_after
-            self._json(status, {"detail": message, "error_type": code}, headers=headers)
+            body = {"detail": message, "error_type": code, **(extra or {})}
+            self._json(status, body, headers=headers)
 
         def _post_model_run(self, provider: str, model: str) -> None:
             state.model_run_count += 1
@@ -816,24 +1266,35 @@ def _make_handler(state: ServerState):
             state.last_model_run_body = json.loads(self._read_body() or b"{}")
             key = self.headers.get("Idempotency-Key")
             state.model_run_idempotency_keys.append(key)
+            prefer = self.headers.get("Prefer")
+            state.model_run_prefer_headers.append(prefer)
+
+            if key and key in state.model_run_handoff_keys and not state.model_run_fail_times:
+                # A resend under a handed-off key collects that handoff: the
+                # same handle again, marked replayed, and nothing re-run —
+                # whether or not this resend asked for the handoff.
+                self._serve_run_handoff(provider, model, replayed=True)
+                return
 
             # Checked before the reject-on-duplicate rule below: a deployment
             # that replays a claimed key answers with the recorded result
             # rather than rejecting the resend, and the model does not run
             # again — which is the whole point of asking under the same key.
             if key and key in state.model_run_replay_store:
+                recorded_payload, recorded_body, recorded_type = state.model_run_replay_store[key]
                 # `model_run_response_headers` is merged in here as well as on
                 # the fresh-run path below, because a replay is the canonical
                 # reported-zero and the only response where `credits_used` and
                 # `replayed` are both meaningful at once. Stamped first, so the
                 # replay marker itself cannot be overwritten by a test's dict.
-                self._json(
+                self._serve_run_result(
                     200,
-                    state.model_run_replay_store[key],
+                    recorded_payload,
                     headers={
                         **state.model_run_response_headers,
                         "Idempotent-Replayed": "true",
                     },
+                    binary=(recorded_body, recorded_type),
                 )
                 return
 
@@ -889,12 +1350,18 @@ def _make_handler(state: ServerState):
                 state.model_run_idempotency[key] = "claimed"
 
             def fail(status: int, code: str, message: str) -> None:
+                if state.model_run_error_detail is not None:
+                    message = state.model_run_error_detail
                 claim_if_outcome_unknown(status, code)
                 if state.model_run_replays_lost_result and key and status >= 500:
                     # The generation completed; only the answer was lost. Bill
                     # it once and record it, so the same key collects it.
                     state.model_run_generations += 1
-                    state.model_run_replay_store[key] = state.model_run_result
+                    state.model_run_replay_store[key] = (
+                        state.model_run_result,
+                        state.model_run_binary_body,
+                        state.model_run_binary_content_type,
+                    )
                 headers: dict[str, str] = {}
                 if state.model_run_retry_after is not None:
                     headers["Retry-After"] = state.model_run_retry_after
@@ -940,20 +1407,89 @@ def _make_handler(state: ServerState):
             if key:
                 state.model_run_idempotency[key] = "done"
             state.model_run_generations += 1
+            if state.model_run_handoff and "respond-async" in (prefer or "").lower():
+                if key:
+                    state.model_run_handoff_keys.add(key)
+                self._serve_run_handoff(provider, model, replayed=False)
+                return
             if state.model_run_undecodable_body:
                 self._raw(
                     state.model_run_status,
                     b"<html><body>502 from an intermediary</body></html>",
-                    "text/html",
+                    state.model_run_undecodable_content_type,
                 )
                 return
-            self._json(
+            self._serve_run_result(
                 state.model_run_status,
                 state.model_run_result,
                 headers=state.model_run_response_headers or None,
             )
 
+        def _serve_run_handoff(self, provider: str, model: str, *, replayed: bool) -> None:
+            """The run route's 202: the queue handle for a handed-off run."""
+            base = f"http://{self.headers.get('Host')}/v2/models/{provider}/{model}/requests/"
+            request_url = base + state.queue_request_id
+            headers: dict[str, str] = {}
+            if state.model_run_handoff_preference_applied:
+                headers["Preference-Applied"] = "respond-async"
+            if replayed:
+                headers["Idempotent-Replayed"] = "true"
+            if state.model_run_request_id is not None:
+                headers["X-Comfy-Request-Id"] = state.model_run_request_id
+            self._json(
+                202,
+                {
+                    "request_id": state.queue_request_id,
+                    "status": "IN_QUEUE",
+                    "queue_position": state.queue_start_position,
+                    "status_url": request_url + "/status",
+                    "response_url": request_url,
+                    "cancel_url": request_url + "/cancel",
+                },
+                headers=headers,
+            )
+
+        def _serve_run_result(
+            self,
+            status: int,
+            payload: dict,
+            headers: dict | None = None,
+            binary: tuple[bytes | None, str | None] | None = None,
+        ) -> None:
+            """A successful run's body — the partner's JSON, or its own bytes.
+
+            Both shapes go through one helper so the *replay* of a claimed key
+            answers in whichever shape the run itself would have: the route's
+            ``Idempotent-Replayed`` 200 carries the recorded result, and a
+            recorded result that was audio is still audio.
+
+            ``binary`` is that record's own ``(body, content_type)``, passed by
+            the replay branch so the replay serves what was stored against the
+            key instead of whatever the knobs say *now*. A fresh run passes
+            none and reads the knobs, which for it are the same thing.
+            """
+            body, content_type = (
+                binary
+                if binary is not None
+                else (state.model_run_binary_body, state.model_run_binary_content_type)
+            )
+            if state.model_run_request_id is not None:
+                # Router stamps the id on every answer, not only on failures;
+                # `BinaryResult.request_id` is read off a *success*.
+                headers = {**(headers or {}), "X-Comfy-Request-Id": state.model_run_request_id}
+            if body is not None:
+                self._raw(status, body, content_type, headers=headers)
+                return
+            self._json(status, payload, headers=headers)
+
         def _post_jobs(self) -> None:
+            if state.jobs_redirect_to:
+                self._read_body()
+                self.send_response(307)
+                self.send_header("Location", state.jobs_redirect_to)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             state.submit_count += 1
             body = json.loads(self._read_body() or b"{}")
             state.last_workflow = body.get("workflow")
@@ -1002,13 +1538,17 @@ def _make_handler(state: ServerState):
 
             if state.job_error is not None:
                 status, code = state.job_error
-                self._err(status, code, f"job error {code}")
+                self._err(status, code, state.job_error_message or f"job error {code}")
                 return
 
             job_id = f"job_{state.submit_count:02d}"
             if key:
                 state.idempotency[key] = job_id
-            self._json(201, _job_json(job_id, "queued"))
+            metadata = (
+                state.job_metadata if state.job_metadata is not None else body.get("metadata")
+            )
+            status = state.submit_status
+            self._json(201, _job_json(job_id, status, metadata=metadata, error=_failure_of(status)))
 
     return Handler
 
