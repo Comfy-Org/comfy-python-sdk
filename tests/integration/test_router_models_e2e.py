@@ -41,9 +41,7 @@ VIDEO_MODEL = os.environ.get(
 # Wavespeed is a SECOND alt-provider for nano-banana-pro, text-to-image only and
 # the native Gemini generateContent shape — so it needs its own model id + body
 # rather than the gpt-image-2-shaped IMAGE_MODEL above.
-WAVESPEED_MODEL = os.environ.get(
-    "COMFY_ROUTER_E2E_WAVESPEED_MODEL", "vertexai/gemini-3-pro-image"
-)
+WAVESPEED_MODEL = os.environ.get("COMFY_ROUTER_E2E_WAVESPEED_MODEL", "vertexai/gemini-3-pro-image")
 RUN_TIMEOUT_S = 300  # a direct image generation, held server-side
 VIDEO_TIMEOUT_S = 600  # submit-poll video, polled server-side inside the call
 
