@@ -10,6 +10,8 @@ the fuller account of each version, including verification notes.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
 ### Added
 
 - Projects support (preview; available to workspaces with Projects enabled). `Comfy(project_id=...)`
@@ -577,7 +579,8 @@ First public release of the Comfy API v2 Python SDK (`comfy-sdk`).
   upload/dedup inputs, submit, follow (poll or SSE), download outputs.
 - Sync and async clients. Python 3.10+.
 
-[unreleased]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.6.0...HEAD
+[unreleased]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.3.0...v0.4.0
