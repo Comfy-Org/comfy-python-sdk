@@ -62,17 +62,20 @@ def test_from_str_and_from_json_agree() -> None:
     )
 
 
-def test_comfy_unreal_and_legacy_manifest_wrappers() -> None:
+def test_only_the_comfy_interface_wrapper_key_is_read() -> None:
     graph = _load("txt2img_api.json")
     manifest = {
         "version": 1,
         "inputs": [{"name": "p", "node_id": "6", "input": "text", "type": "Text"}],
-        "outputs": [{"name": "albedo", "node_id": "9", "kind": "Texture", "slot": "BaseColor"}],
+        "outputs": [{"name": "albedo", "node_id": "9", "kind": "Image", "role": "base_color"}],
     }
     for key in ("comfy_unreal", "manifest"):
-        bound = BoundWorkflow.from_json({key: manifest, "prompt": graph})
-        assert bound.interface.origin == "comfy_unreal"
-        assert bound.interface.output("albedo").role == "base_color"
+        assert (
+            BoundWorkflow.from_json({key: manifest, "prompt": graph}).interface.origin == "detected"
+        )
+    bound = BoundWorkflow.from_json({"comfy_interface": manifest, "prompt": graph})
+    assert bound.interface.origin == "comfy_interface"
+    assert bound.interface.output("albedo").role == "base_color"
 
 
 def test_wrapper_does_not_share_the_callers_graph() -> None:

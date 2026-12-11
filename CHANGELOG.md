@@ -15,8 +15,9 @@ the fuller account of each version, including verification notes.
 - `comfy_sdk.integrations` (experimental): a layer for host apps such as Blender, game
   engines and agents that run ComfyUI workflows.
   - `WorkflowInterface`: named, typed inputs and outputs for an API-format graph, read from a
-    `comfy_interface` manifest, a `comfy_unreal` manifest, App Mode's `linearData`, or
-    detected from the graph. `to_manifest()` writes one back out; `to_json_schema()`
+    `comfy_interface` manifest, App Mode's `linearData`, or detected from the graph.
+    `comfy_interface` is the only manifest format; host-specific details go under
+    `hints.<host>`. `to_manifest()` writes one back out; `to_json_schema()`
     describes the inputs for agents and form builders.
   - `BoundWorkflow`: set inputs by name with type, option and range checks, apply presets,
     and `materialize()` a fresh graph. Unset seeds are random on every run.

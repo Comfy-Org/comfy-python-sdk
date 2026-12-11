@@ -1558,6 +1558,255 @@
      }
     }
    }
+  },
+  {
+   "id": "interface/host_format_comfy_unreal_ignored",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_unreal": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "ok": {
+     "origin": "detected",
+     "manifest": {
+      "version": 1,
+      "inputs": [
+       {
+        "name": "prompt",
+        "node_id": "1",
+        "input": "text",
+        "type": "Text",
+        "default": "a cat"
+       }
+      ],
+      "outputs": [
+       {
+        "name": "image",
+        "node_id": "9",
+        "kind": "Image"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "interface/host_format_manifest_key_ignored",
+   "feature": "interface.manifest",
+   "document": {
+    "manifest": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "ok": {
+     "origin": "detected",
+     "manifest": {
+      "version": 1,
+      "inputs": [
+       {
+        "name": "prompt",
+        "node_id": "1",
+        "input": "text",
+        "type": "Text",
+        "default": "a cat"
+       }
+      ],
+      "outputs": [
+       {
+        "name": "image",
+        "node_id": "9",
+        "kind": "Image"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "interface/host_hints_round_trip",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text",
+       "source": "unreal.prompt",
+       "hints": {
+        "unreal": {
+         "widget": "multiline"
+        }
+       }
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image",
+       "role": "base_color",
+       "hints": {
+        "unreal": {
+         "slot": "BaseColor",
+         "kind": "Texture"
+        }
+       }
+      }
+     ],
+     "hints": {
+      "unreal": {
+       "group": "Starter"
+      },
+      "blender": {
+       "panel": "Comfy"
+      }
+     }
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "ok": {
+     "origin": "comfy_interface",
+     "manifest": {
+      "version": 1,
+      "inputs": [
+       {
+        "name": "prompt",
+        "node_id": "1",
+        "input": "text",
+        "type": "Text",
+        "default": "a cat",
+        "source": "unreal.prompt",
+        "hints": {
+         "unreal": {
+          "widget": "multiline"
+         }
+        }
+       }
+      ],
+      "outputs": [
+       {
+        "name": "image",
+        "node_id": "9",
+        "kind": "Image",
+        "role": "base_color",
+        "hints": {
+         "unreal": {
+          "slot": "BaseColor",
+          "kind": "Texture"
+         }
+        }
+       }
+      ],
+      "hints": {
+       "unreal": {
+        "group": "Starter"
+       },
+       "blender": {
+        "panel": "Comfy"
+       }
+      }
+     }
+    }
+   }
   }
  ]
 }

@@ -135,59 +135,23 @@ def test_duplicate_names_are_rejected() -> None:
 # --- precedence -----------------------------------------------------------------
 
 
-def _unreal_manifest() -> dict[str, Any]:
-    return {
-        "version": 1,
-        "category": "Material",
-        "inputs": [
-            {"name": "prompt", "node_id": "6", "input": "text", "type": "Text", "source": "Prompt"},
-            {"name": "seed", "node_id": "3", "input": "seed", "type": "Seed", "default": "-1"},
-            {"name": "steps", "node_id": "3", "input": "steps", "type": "Int", "default": "12"},
-            {"name": "tile", "node_id": "3", "input": "denoise", "type": "Bool", "default": "true"},
-            {
-                "name": "ref",
-                "node_id": "11",
-                "input": "image",
-                "type": "File",
-                "source": "SelectedTextures",
-            },
-        ],
-        "outputs": [
-            {"name": "albedo", "node_id": "9", "kind": "Texture", "slot": "BaseColor"},
-            {"name": "ao", "node_id": "10", "kind": "Texture", "slot": "AO", "import": "Masks"},
-            {"name": "hum", "node_id": "12", "kind": "Sound"},
-        ],
-        "presets": [{"name": "Fast", "values": {"steps": "4"}}],
-    }
-
-
 def test_precedence_order(graph: dict[str, Any]) -> None:
     ours = {"version": 1, "inputs": [], "outputs": []}
     linear = {"inputs": [[6, "text"]], "outputs": [9]}
-    unreal = _unreal_manifest()
 
-    everything = {"comfy_interface": ours, "comfy_unreal": unreal, "linearData": linear}
+    everything = {"comfy_interface": ours, "linearData": linear}
     assert WorkflowInterface.resolve(graph, everything).origin == "comfy_interface"
-    no_ours = {"comfy_unreal": unreal, "linearData": linear}
-    assert WorkflowInterface.resolve(graph, no_ours).origin == "comfy_unreal"
     assert WorkflowInterface.resolve(graph, {"linearData": linear}).origin == "linear_data"
     assert WorkflowInterface.resolve(graph, {}).origin == "detected"
     assert WorkflowInterface.resolve(graph).origin == "detected"
 
 
-def test_comfy_unreal_is_converted(graph: dict[str, Any]) -> None:
-    iface = WorkflowInterface.from_comfy_unreal(_unreal_manifest(), graph)
-    assert iface.input("prompt").source == "user"
-    assert iface.input("ref").source == "unreal.selected_textures"
-    assert iface.input("seed").default == -1
-    assert iface.input("steps").default == 12
-    assert iface.input("tile").default is True
-    assert [(o.kind, o.role) for o in iface.outputs] == [
-        ("Image", "base_color"),
-        ("Image", "ambient_occlusion"),
-        ("Audio", None),
-    ]
-    assert iface.preset("Fast").values == {"steps": 4}
+def test_comfy_interface_is_the_only_manifest(graph: dict[str, Any]) -> None:
+    # A host format such as comfy_unreal is not read: host details belong
+    # under hints.<host> in a comfy_interface manifest.
+    other = {"version": 1, "inputs": [{"name": "p", "node_id": "6", "input": "text"}]}
+    for key in ("comfy_unreal", "manifest"):
+        assert WorkflowInterface.resolve(graph, {key: other}).origin == "detected"
 
 
 def test_linear_data_keeps_detected_names_and_types(graph: dict[str, Any]) -> None:

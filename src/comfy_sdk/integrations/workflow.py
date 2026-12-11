@@ -8,8 +8,7 @@ seed is unset or negative.
 
 Loading accepts the shapes an integration meets in practice:
 
-* a wrapper file, ``{"comfy_interface": {...}, "prompt": {...}}`` (or
-  ``comfy_unreal`` / ``manifest`` in place of ``comfy_interface``);
+* a wrapper file, ``{"comfy_interface": {...}, "prompt": {...}}``;
 * a bare API-format graph, whose interface is detected;
 * a canvas save beside its API export (:meth:`BoundWorkflow.from_canvas_and_api`),
   since an API export carries no ``extra`` and so no manifest.
@@ -29,14 +28,11 @@ from typing import Any
 
 from ..workflows import Workflow
 from .errors import InvalidInterface
-from .interface import MANIFEST_KEY, UNREAL_MANIFEST_KEY, InterfaceInput, WorkflowInterface
+from .interface import MANIFEST_KEY, InterfaceInput, WorkflowInterface
 
 #: Seeds are drawn below 2**53 so they survive a round trip through any JSON
 #: parser, including JavaScript's, without losing precision.
 SEED_LIMIT = 2**53
-#: The wrapper key the Unreal plugin's server library uses for a comfy_unreal
-#: manifest.
-_LEGACY_MANIFEST_KEY = "manifest"
 
 FileFactory = Callable[[Any], Any]
 
@@ -87,8 +83,7 @@ class BoundWorkflow:
         """Bind a wrapper object or a bare API-format graph.
 
         A wrapper holds the graph under ``prompt`` and its manifest under
-        ``comfy_interface``, ``comfy_unreal`` or ``manifest`` (the last read
-        as ``comfy_unreal``). A bare graph gets a detected interface;
+        ``comfy_interface``. A bare graph gets a detected interface;
         ``display_names`` (class name to default title, from a node catalog)
         makes that detection exact. A canvas save on its own is rejected:
         pair it with its API export through :meth:`from_canvas_and_api`.
@@ -105,11 +100,8 @@ class BoundWorkflow:
             if not isinstance(graph, Mapping) or _is_canvas(graph):
                 raise InvalidInterface("the wrapper's 'prompt' must be an API-format graph")
             extra: dict[str, Any] = {}
-            for key in (MANIFEST_KEY, UNREAL_MANIFEST_KEY):
-                if key in data:
-                    extra[key] = data[key]
-            if not extra and _LEGACY_MANIFEST_KEY in data:
-                extra[UNREAL_MANIFEST_KEY] = data[_LEGACY_MANIFEST_KEY]
+            if MANIFEST_KEY in data:
+                extra[MANIFEST_KEY] = data[MANIFEST_KEY]
             graph = copy.deepcopy(dict(graph))
         else:
             graph, extra = copy.deepcopy(dict(data)), {}
@@ -140,10 +132,10 @@ class BoundWorkflow:
         """Bind an API export, reading its interface from the canvas save.
 
         The canvas save (from **Save**) carries ``extra``, where a
-        ``comfy_interface`` manifest, a ``comfy_unreal`` manifest or App
-        Mode's ``linearData`` lives; the API export (from **Export (API)**)
-        carries the graph to submit. Node ids match between the two. Each
-        argument is a path or an already-parsed object.
+        ``comfy_interface`` manifest or App Mode's ``linearData`` lives; the
+        API export (from **Export (API)**) carries the graph to submit. Node
+        ids match between the two. Each argument is a path or an
+        already-parsed object.
         """
         canvas_data = canvas if isinstance(canvas, Mapping) else _read_json(canvas)
         api_data = api if isinstance(api, Mapping) else _read_json(api)

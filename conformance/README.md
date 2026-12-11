@@ -45,6 +45,12 @@ present, names the manifest field at fault.
 
 ### interface
 
+`comfy_interface` is the only manifest format. A host's own details travel
+under `hints.<host>` (`hints.unreal`, `hints.blender`) and are returned
+unchanged; a host never gets a top-level manifest key of its own. The
+`host_format_*` cases check that other keys, such as `comfy_unreal` or
+`manifest`, are ignored and the interface is detected instead.
+
 Input: `workflow` (a path under `workflows/`) or `document` (inline JSON).
 Load it as a workflow file. `expect` is `{"origin", "manifest"}`, where
 `manifest` is the resolved interface written as a `comfy_interface` version 1

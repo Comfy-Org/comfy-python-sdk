@@ -150,6 +150,31 @@ def _invalid_manifest_cases() -> list[dict[str, Any]]:
                 "expect": _outcome(lambda doc=doc: _resolved(doc)),
             }
         )
+    # comfy_interface is the only manifest format: a host's own format is not
+    # read, and host details travel under hints.<host> unchanged.
+    host_docs = {
+        "host_format_comfy_unreal_ignored": {"comfy_unreal": manifest(), "prompt": graph},
+        "host_format_manifest_key_ignored": {"manifest": manifest(), "prompt": graph},
+        "host_hints_round_trip": {
+            "comfy_interface": manifest(
+                inputs=[{**good_input, "source": "unreal.prompt",
+                         "hints": {"unreal": {"widget": "multiline"}}}],
+                outputs=[{**good_output, "role": "base_color",
+                          "hints": {"unreal": {"slot": "BaseColor", "kind": "Texture"}}}],
+                hints={"unreal": {"group": "Starter"}, "blender": {"panel": "Comfy"}},
+            ),
+            "prompt": graph,
+        },
+    }  # fmt: skip
+    for name, doc in host_docs.items():
+        cases.append(
+            {
+                "id": f"interface/{name}",
+                "feature": "interface.manifest",
+                "document": doc,
+                "expect": _outcome(lambda doc=doc: _resolved(doc)),
+            }
+        )
     return cases
 
 

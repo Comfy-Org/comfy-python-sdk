@@ -8,8 +8,8 @@ its usual compatibility promise; nothing here changes how ``Comfy`` or
 The layer wraps the core client rather than extending it. Today it provides:
 
 * :class:`WorkflowInterface`: named, typed inputs and outputs for a workflow,
-  read from a ``comfy_interface`` manifest, a ``comfy_unreal`` manifest, App
-  Mode's ``linearData``, or detected from the graph.
+  read from a ``comfy_interface`` manifest, App Mode's ``linearData``, or
+  detected from the graph.
 * :class:`BoundWorkflow`: a workflow file loaded with its interface, so
   inputs are set by name and each run gets fresh random seeds.
 * :class:`Backend` / :class:`Backends`: Local, Cloud, a deployment or Router

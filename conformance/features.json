@@ -2,7 +2,6 @@
  "about": "Every feature of the Comfy SDKs, as the Python SDK (the reference) defines it. Each SDK keeps its own conformance/coverage.json saying, for every id here, whether it is implemented, planned, or not applicable and why. A feature with a suite is proven by passing that suite's cases tagged with its id.",
  "features": [
   {"id": "interface.manifest", "area": "interface", "title": "Read a comfy_interface manifest (version 1)", "suite": "interface", "status": "shipped"},
-  {"id": "interface.comfy_unreal", "area": "interface", "title": "Read a comfy_unreal manifest, converted", "suite": "interface", "status": "shipped"},
   {"id": "interface.linear_data", "area": "interface", "title": "Read App Mode's linearData", "suite": "interface", "status": "shipped"},
   {"id": "interface.detect", "area": "interface", "title": "Detect an interface from a bare API graph", "suite": "interface", "status": "shipped"},
   {"id": "interface.to_manifest", "area": "interface", "title": "Write an interface back out as a comfy_interface manifest", "suite": "interface", "status": "shipped"},

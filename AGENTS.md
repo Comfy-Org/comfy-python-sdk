@@ -172,6 +172,11 @@ to ship means adding it there, or it silently will not be packaged.
   Never hand-edit `conformance/index.json`, `cases/` or `workflows/`. A new SDK
   feature also gets an entry in `conformance/features.json`; see
   `conformance/README.md`.
+- **`comfy_interface` is the only manifest format.** Do not add a reader for a
+  host's own format (an earlier `comfy_unreal` reader was removed for this
+  reason). Host-specific fields go under `hints.<host>`, which every SDK
+  passes through unchanged; the conformance suite's `host_format_*` cases fail
+  if another manifest key is read.
 - **Every public `def` in `comfy_sdk` must be annotated.** A mypy override sets
   `disallow_untyped_defs = true` for `comfy_sdk.*` only; the rest of the tree
   is looser. Both packages ship `py.typed`.

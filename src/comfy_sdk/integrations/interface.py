@@ -8,10 +8,12 @@ name.
 
 An interface comes from the first of these a workflow carries:
 
-1. a ``comfy_interface`` manifest (version 1);
-2. a ``comfy_unreal`` manifest, converted;
-3. App Mode's ``linearData`` (the inputs and outputs picked in the editor);
-4. detection from the graph itself.
+1. a ``comfy_interface`` manifest (version 1), the only manifest format;
+2. App Mode's ``linearData`` (the inputs and outputs picked in the editor);
+3. detection from the graph itself.
+
+Host-specific details belong under ``hints.<host>`` in a ``comfy_interface``
+manifest, never in a manifest format of their own.
 
 :meth:`WorkflowInterface.resolve` applies that order. Everything here is pure:
 no network, no file I/O.
@@ -32,10 +34,9 @@ INPUT_TYPES = ("String", "Text", "Int", "Float", "Bool", "Seed", "File", "Enum",
 #: The output kinds a manifest may name.
 OUTPUT_KINDS = ("Image", "Audio", "Video", "Mesh", "Text", "File")
 #: Where an interface came from, as reported by :attr:`WorkflowInterface.origin`.
-ORIGINS = ("comfy_interface", "comfy_unreal", "linear_data", "detected")
+ORIGINS = ("comfy_interface", "linear_data", "detected")
 
 MANIFEST_KEY = "comfy_interface"
-UNREAL_MANIFEST_KEY = "comfy_unreal"
 LINEAR_DATA_KEY = "linearData"
 
 
@@ -214,25 +215,6 @@ class WorkflowInterface:
         return _parse_manifest(manifest, graph, display_names, origin="comfy_interface")
 
     @classmethod
-    def from_comfy_unreal(
-        cls,
-        manifest: Mapping[str, Any],
-        graph: Mapping[str, Any] | None = None,
-        *,
-        display_names: Mapping[str, str] | None = None,
-    ) -> WorkflowInterface:
-        """Convert a ``comfy_unreal`` (version 1) manifest.
-
-        Text defaults are parsed to their input's type, ``Texture`` outputs
-        become ``Image``, ``Sound`` and ``Music`` become ``Audio``, a texture
-        ``slot`` becomes a ``role``, and Unreal-only sources are prefixed
-        ``unreal.``.
-        """
-        return _parse_manifest(
-            _convert_unreal(manifest), graph, display_names, origin="comfy_unreal"
-        )
-
-    @classmethod
     def from_linear_data(
         cls,
         linear_data: Mapping[str, Any],
@@ -272,8 +254,8 @@ class WorkflowInterface:
         """The interface for ``graph``, from the first source ``extra`` carries.
 
         ``extra`` is a canvas save's ``extra`` object, or a wrapper file's
-        top level: anything that may hold ``comfy_interface``,
-        ``comfy_unreal`` or ``linearData``. Without any of them, the interface
+        top level: anything that may hold ``comfy_interface`` or
+        ``linearData``. Without any of them, the interface
         is detected from the graph. ``display_names`` (class name to default
         title, from a node catalog) makes every detection step exact.
         """
@@ -283,11 +265,6 @@ class WorkflowInterface:
         if manifest is not None:
             return cls.from_manifest(
                 _require_mapping(manifest, MANIFEST_KEY), graph, display_names=names
-            )
-        unreal = extra.get(UNREAL_MANIFEST_KEY)
-        if unreal is not None:
-            return cls.from_comfy_unreal(
-                _require_mapping(unreal, UNREAL_MANIFEST_KEY), graph, display_names=names
             )
         linear = extra.get(LINEAR_DATA_KEY)
         if linear is not None:
@@ -664,88 +641,6 @@ def _parse_manifest(
         hints=_hints(manifest, ""),
         origin=origin,
     )
-
-
-# --- comfy_unreal conversion -----------------------------------------------
-
-_UNREAL_KINDS = {"Texture": "Image", "Sound": "Audio", "Music": "Audio"}
-_UNREAL_ROLES = {
-    "BaseColor": "base_color",
-    "AO": "ambient_occlusion",
-    "ORM": "orm",
-}
-_UNREAL_SOURCES = {"Prompt": "user", "Constant": "constant"}
-
-
-def _parse_text_default(type_: str, text: Any) -> Any:
-    """``comfy_unreal`` stores every default as text; read it as its type."""
-    if not isinstance(text, str):
-        return text
-    stripped = text.strip()
-    try:
-        if type_ in ("Int", "Seed"):
-            return int(stripped) if stripped else None
-        if type_ == "Float":
-            return float(stripped) if stripped else None
-    except ValueError:
-        return None
-    if type_ == "Bool":
-        return stripped.lower() in ("true", "1", "yes", "on")
-    return text
-
-
-def _convert_unreal(manifest: Mapping[str, Any]) -> dict[str, Any]:
-    out = dict(manifest)
-    inputs = manifest.get("inputs")
-    if isinstance(inputs, list):
-        converted_inputs = []
-        for raw in inputs:
-            if not isinstance(raw, Mapping):
-                converted_inputs.append(raw)
-                continue
-            item = dict(raw)
-            type_ = item.get("type")
-            if "default" in item and isinstance(type_, str):
-                item["default"] = _parse_text_default(type_, item["default"])
-            source = item.get("source")
-            if isinstance(source, str) and source:
-                item["source"] = _UNREAL_SOURCES.get(source, "unreal." + _snake(source))
-            converted_inputs.append(item)
-        out["inputs"] = converted_inputs
-    outputs = manifest.get("outputs")
-    if isinstance(outputs, list):
-        converted_outputs = []
-        for raw in outputs:
-            if not isinstance(raw, Mapping):
-                converted_outputs.append(raw)
-                continue
-            item = dict(raw)
-            kind = item.get("kind")
-            if isinstance(kind, str):
-                item["kind"] = _UNREAL_KINDS.get(kind, kind)
-            slot = item.pop("slot", None)
-            if isinstance(slot, str) and slot and "role" not in item:
-                item["role"] = _UNREAL_ROLES.get(slot, _snake(slot))
-            item.pop("import", None)
-            converted_outputs.append(item)
-        out["outputs"] = converted_outputs
-    # comfy_unreal keeps preset values as text too.
-    presets = manifest.get("presets")
-    if isinstance(presets, list) and isinstance(inputs, list):
-        types = {i.get("name"): i.get("type") for i in inputs if isinstance(i, Mapping)}
-        converted_presets = []
-        for raw in presets:
-            if not isinstance(raw, Mapping) or not isinstance(raw.get("values"), Mapping):
-                converted_presets.append(raw)
-                continue
-            item = dict(raw)
-            item["values"] = {
-                k: _parse_text_default(t, v) if isinstance(t := types.get(k), str) else v
-                for k, v in raw["values"].items()
-            }
-            converted_presets.append(item)
-        out["presets"] = converted_presets
-    return out
 
 
 # --- detection -------------------------------------------------------------
