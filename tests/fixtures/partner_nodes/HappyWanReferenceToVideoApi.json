@@ -1,0 +1,591 @@
+{
+ "HappyWanReferenceToVideoApi": {
+  "input": {
+   "required": {
+    "model": [
+     "COMFY_DYNAMICCOMBO_V3",
+     {
+      "options": [
+       {
+        "key": "happywan",
+        "inputs": {
+         "required": {
+          "reference_images": [
+           "COMFY_AUTOGROW_V3",
+           {
+            "template": {
+             "input": {
+              "required": {
+               "reference_image": [
+                "IMAGE",
+                {}
+               ]
+              }
+             },
+             "names": [
+              "image1",
+              "image2",
+              "image3",
+              "image4",
+              "image5",
+              "image6",
+              "image7",
+              "image8",
+              "image9",
+              "image10",
+              "image11",
+              "image12",
+              "image13",
+              "image14",
+              "image15",
+              "image16",
+              "image17",
+              "image18",
+              "image19",
+              "image20",
+              "image21",
+              "image22",
+              "image23",
+              "image24",
+              "image25",
+              "image26",
+              "image27",
+              "image28",
+              "image29",
+              "image30",
+              "image31",
+              "image32",
+              "image33",
+              "image34",
+              "image35",
+              "image36",
+              "image37",
+              "image38",
+              "image39",
+              "image40",
+              "image41",
+              "image42",
+              "image43",
+              "image44",
+              "image45",
+              "image46",
+              "image47",
+              "image48",
+              "image49",
+              "image50"
+             ],
+             "min": 0
+            }
+           }
+          ],
+          "reference_videos": [
+           "COMFY_AUTOGROW_V3",
+           {
+            "template": {
+             "input": {
+              "required": {
+               "reference_video": [
+                "VIDEO",
+                {}
+               ]
+              }
+             },
+             "names": [
+              "video1",
+              "video2",
+              "video3",
+              "video4",
+              "video5",
+              "video6",
+              "video7",
+              "video8",
+              "video9",
+              "video10"
+             ],
+             "min": 0
+            }
+           }
+          ],
+          "reference_audios": [
+           "COMFY_AUTOGROW_V3",
+           {
+            "template": {
+             "input": {
+              "required": {
+               "reference_audio": [
+                "AUDIO",
+                {}
+               ]
+              }
+             },
+             "names": [
+              "audio1",
+              "audio2",
+              "audio3",
+              "audio4",
+              "audio5",
+              "audio6",
+              "audio7",
+              "audio8",
+              "audio9",
+              "audio10"
+             ],
+             "min": 0
+            }
+           }
+          ],
+          "prompt": [
+           "STRING",
+           {
+            "tooltip": "Describe the video. Refer to connected reference media as @Image1, @Video1, @Audio1, numbered per type in input order.",
+            "default": "",
+            "multiline": true
+           }
+          ],
+          "resolution": [
+           "COMBO",
+           {
+            "default": "720P",
+            "multiselect": false,
+            "options": [
+             "480P",
+             "720P",
+             "1080P"
+            ]
+           }
+          ],
+          "ratio": [
+           "COMBO",
+           {
+            "tooltip": "With 'adaptive', the output shape is derived from the reference media (16:9 without references).",
+            "multiselect": false,
+            "options": [
+             "adaptive",
+             "16:9",
+             "9:16",
+             "1:1",
+             "4:3",
+             "3:4",
+             "21:9"
+            ]
+           }
+          ],
+          "duration": [
+           "COMBO",
+           {
+            "tooltip": "Output duration in seconds. With 'auto', the model chooses the length (up to 45 seconds).",
+            "default": "5",
+            "multiselect": false,
+            "options": [
+             "auto",
+             "2",
+             "3",
+             "4",
+             "5",
+             "6",
+             "7",
+             "8",
+             "9",
+             "10",
+             "11",
+             "12",
+             "13",
+             "14",
+             "15",
+             "16",
+             "17",
+             "18",
+             "19",
+             "20",
+             "21",
+             "22",
+             "23",
+             "24",
+             "25",
+             "26",
+             "27",
+             "28",
+             "29",
+             "30",
+             "31",
+             "32",
+             "33",
+             "34",
+             "35",
+             "36",
+             "37",
+             "38",
+             "39",
+             "40",
+             "41",
+             "42",
+             "43",
+             "44",
+             "45"
+            ]
+           }
+          ],
+          "audio": [
+           "BOOLEAN",
+           {
+            "tooltip": "Whether the output video contains an audio track.",
+            "default": true
+           }
+          ],
+          "seed": [
+           "INT",
+           {
+            "tooltip": "Seed controls whether the node should re-run; results are non-deterministic regardless of seed.",
+            "default": 42,
+            "min": 0,
+            "max": 2147483647,
+            "control_after_generate": true,
+            "display": "number"
+           }
+          ],
+          "watermark": [
+           "BOOLEAN",
+           {
+            "tooltip": "Whether to add an AI-generated watermark to the result.",
+            "advanced": true,
+            "default": false
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "happywan-prime",
+        "inputs": {
+         "required": {
+          "reference_images": [
+           "COMFY_AUTOGROW_V3",
+           {
+            "template": {
+             "input": {
+              "required": {
+               "reference_image": [
+                "IMAGE",
+                {}
+               ]
+              }
+             },
+             "names": [
+              "image1",
+              "image2",
+              "image3",
+              "image4",
+              "image5",
+              "image6",
+              "image7",
+              "image8",
+              "image9",
+              "image10",
+              "image11",
+              "image12",
+              "image13",
+              "image14",
+              "image15",
+              "image16",
+              "image17",
+              "image18",
+              "image19",
+              "image20",
+              "image21",
+              "image22",
+              "image23",
+              "image24",
+              "image25",
+              "image26",
+              "image27",
+              "image28",
+              "image29",
+              "image30",
+              "image31",
+              "image32",
+              "image33",
+              "image34",
+              "image35",
+              "image36",
+              "image37",
+              "image38",
+              "image39",
+              "image40",
+              "image41",
+              "image42",
+              "image43",
+              "image44",
+              "image45",
+              "image46",
+              "image47",
+              "image48",
+              "image49",
+              "image50"
+             ],
+             "min": 0
+            }
+           }
+          ],
+          "reference_videos": [
+           "COMFY_AUTOGROW_V3",
+           {
+            "template": {
+             "input": {
+              "required": {
+               "reference_video": [
+                "VIDEO",
+                {}
+               ]
+              }
+             },
+             "names": [
+              "video1",
+              "video2",
+              "video3",
+              "video4",
+              "video5",
+              "video6",
+              "video7",
+              "video8",
+              "video9",
+              "video10"
+             ],
+             "min": 0
+            }
+           }
+          ],
+          "reference_audios": [
+           "COMFY_AUTOGROW_V3",
+           {
+            "template": {
+             "input": {
+              "required": {
+               "reference_audio": [
+                "AUDIO",
+                {}
+               ]
+              }
+             },
+             "names": [
+              "audio1",
+              "audio2",
+              "audio3",
+              "audio4",
+              "audio5",
+              "audio6",
+              "audio7",
+              "audio8",
+              "audio9",
+              "audio10"
+             ],
+             "min": 0
+            }
+           }
+          ],
+          "prompt": [
+           "STRING",
+           {
+            "tooltip": "Describe the video. Refer to connected reference media as @Image1, @Video1, @Audio1, numbered per type in input order.",
+            "default": "",
+            "multiline": true
+           }
+          ],
+          "resolution": [
+           "COMBO",
+           {
+            "default": "720P",
+            "multiselect": false,
+            "options": [
+             "480P",
+             "720P",
+             "1080P"
+            ]
+           }
+          ],
+          "ratio": [
+           "COMBO",
+           {
+            "tooltip": "With 'adaptive', the output shape is derived from the reference media (16:9 without references).",
+            "multiselect": false,
+            "options": [
+             "adaptive",
+             "16:9",
+             "9:16",
+             "1:1",
+             "4:3",
+             "3:4",
+             "21:9"
+            ]
+           }
+          ],
+          "duration": [
+           "COMBO",
+           {
+            "tooltip": "Output duration in seconds. With 'auto', the model chooses the length (up to 45 seconds).",
+            "default": "5",
+            "multiselect": false,
+            "options": [
+             "auto",
+             "2",
+             "3",
+             "4",
+             "5",
+             "6",
+             "7",
+             "8",
+             "9",
+             "10",
+             "11",
+             "12",
+             "13",
+             "14",
+             "15",
+             "16",
+             "17",
+             "18",
+             "19",
+             "20",
+             "21",
+             "22",
+             "23",
+             "24",
+             "25",
+             "26",
+             "27",
+             "28",
+             "29",
+             "30",
+             "31",
+             "32",
+             "33",
+             "34",
+             "35",
+             "36",
+             "37",
+             "38",
+             "39",
+             "40",
+             "41",
+             "42",
+             "43",
+             "44",
+             "45"
+            ]
+           }
+          ],
+          "audio": [
+           "BOOLEAN",
+           {
+            "tooltip": "Whether the output video contains an audio track.",
+            "default": true
+           }
+          ],
+          "seed": [
+           "INT",
+           {
+            "tooltip": "Seed controls whether the node should re-run; results are non-deterministic regardless of seed.",
+            "default": 42,
+            "min": 0,
+            "max": 2147483647,
+            "control_after_generate": true,
+            "display": "number"
+           }
+          ],
+          "watermark": [
+           "BOOLEAN",
+           {
+            "tooltip": "Whether to add an AI-generated watermark to the result.",
+            "advanced": true,
+            "default": false
+           }
+          ]
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "hidden": {
+    "auth_token_comfy_org": [
+     "AUTH_TOKEN_COMFY_ORG"
+    ],
+    "api_key_comfy_org": [
+     "API_KEY_COMFY_ORG"
+    ],
+    "unique_id": [
+     "UNIQUE_ID"
+    ],
+    "comfy_usage_source": [
+     "COMFY_USAGE_SOURCE"
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "model"
+   ],
+   "hidden": [
+    "auth_token_comfy_org",
+    "api_key_comfy_org",
+    "unique_id",
+    "comfy_usage_source"
+   ]
+  },
+  "is_input_list": false,
+  "output": [
+   "VIDEO",
+   "IMAGE"
+  ],
+  "output_is_list": [
+   false,
+   false
+  ],
+  "output_name": [
+   "VIDEO",
+   "last_frame"
+  ],
+  "output_tooltips": [
+   null,
+   null
+  ],
+  "output_matchtypes": null,
+  "name": "HappyWanReferenceToVideoApi",
+  "display_name": "HappyWan Reference to Video",
+  "description": "Generates a video from a text prompt and optional reference images, videos, and audio using the HappyWan model. Reference media can be combined freely and mentioned in the prompt as @Image1, @Video1, @Audio1.",
+  "python_module": "comfy_api_nodes.nodes_wan",
+  "category": "partner/video/Wan",
+  "output_node": false,
+  "deprecated": false,
+  "experimental": false,
+  "dev_only": false,
+  "api_node": true,
+  "price_badge": {
+   "engine": "jsonata",
+   "depends_on": {
+    "widgets": [
+     {
+      "name": "model",
+      "type": "COMFY_DYNAMICCOMBO_V3"
+     },
+     {
+      "name": "model.resolution",
+      "type": "COMBO"
+     },
+     {
+      "name": "model.duration",
+      "type": "COMBO"
+     }
+    ],
+    "inputs": [],
+    "input_groups": [
+     "model.reference_videos"
+    ]
+   },
+   "expr": "(\n  $prime := $contains(widgets.model, \"prime\");\n  $res := $lookup(widgets, \"model.resolution\");\n  $std := {\"480p\": 0.0715, \"720p\": 0.143, \"1080p\": 0.286};\n  $out := $lookup($prime ? {\"480p\": 0.09724, \"720p\": 0.2002, \"1080p\": 0.4004} : $std, $res);\n  $in := $lookup($prime ? {\"480p\": 0.058344, \"720p\": 0.12012, \"1080p\": 0.24024} : $std, $res);\n  $perSecond := {\"type\": \"usd\", \"usd\": $out, \"format\": {\"suffix\": \"/second\"}};\n  $withInputVideo := $in = $out\n    ? $perSecond\n    : {\"type\": \"range_usd\", \"min_usd\": $in, \"max_usd\": $out, \"format\": {\"suffix\": \"/second\"}};\n\n                  $dur := $lookup(widgets, \"model.duration\");\n                  $lookup(inputGroups, \"model.reference_videos\") > 0\n                    ? $withInputVideo\n                    : $dur = \"auto\" ? $perSecond : {\"type\": \"usd\", \"usd\": $number($dur) * $out}\n                )"
+  },
+  "search_aliases": null,
+  "essentials_category": null,
+  "has_intermediate_output": false
+ }
+}

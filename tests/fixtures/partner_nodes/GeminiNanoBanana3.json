@@ -1,0 +1,350 @@
+{
+ "GeminiNanoBanana3": {
+  "input": {
+   "required": {
+    "images": [
+     "COMFY_AUTOGROW_V3",
+     {
+      "tooltip": "Optional reference images, up to 14.",
+      "template": {
+       "input": {
+        "required": {
+         "image": [
+          "IMAGE",
+          {}
+         ]
+        }
+       },
+       "names": [
+        "image_1",
+        "image_2",
+        "image_3",
+        "image_4",
+        "image_5",
+        "image_6",
+        "image_7",
+        "image_8",
+        "image_9",
+        "image_10",
+        "image_11",
+        "image_12",
+        "image_13",
+        "image_14"
+       ],
+       "min": 0
+      }
+     }
+    ],
+    "prompt": [
+     "STRING",
+     {
+      "tooltip": "Text prompt describing the image to generate or the edits to apply.",
+      "default": "",
+      "multiline": true
+     }
+    ],
+    "resolution": [
+     "COMFY_DYNAMICCOMBO_V3",
+     {
+      "tooltip": "Output size. 'custom' sets exact pixels: width \u00d7 height at most 2048 \u00d7 2048 pixels in total, aspect ratio up to 8:1.",
+      "options": [
+       {
+        "key": "1K",
+        "inputs": {
+         "required": {
+          "aspect_ratio": [
+           "COMBO",
+           {
+            "tooltip": "'auto' lets the model choose. At 2K and above with input images, it uses the first image's ratio if it is in this list; otherwise the output follows the input's shape.",
+            "default": "auto",
+            "multiselect": false,
+            "options": [
+             "auto",
+             "1:1",
+             "2:3",
+             "3:2",
+             "3:4",
+             "4:3",
+             "4:5",
+             "5:4",
+             "9:16",
+             "16:9",
+             "21:9",
+             "1:4",
+             "4:1",
+             "1:8",
+             "8:1"
+            ]
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "2K",
+        "inputs": {
+         "required": {
+          "aspect_ratio": [
+           "COMBO",
+           {
+            "tooltip": "'auto' lets the model choose. At 2K and above with input images, it uses the first image's ratio if it is in this list; otherwise the output follows the input's shape.",
+            "default": "auto",
+            "multiselect": false,
+            "options": [
+             "auto",
+             "1:1",
+             "2:3",
+             "3:2",
+             "3:4",
+             "4:3",
+             "4:5",
+             "5:4",
+             "9:16",
+             "16:9",
+             "21:9",
+             "1:4",
+             "4:1",
+             "1:8",
+             "8:1"
+            ]
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "4K",
+        "inputs": {
+         "required": {
+          "aspect_ratio": [
+           "COMBO",
+           {
+            "tooltip": "'auto' lets the model choose. At 2K and above with input images, it uses the first image's ratio if it is in this list; otherwise the output follows the input's shape.",
+            "default": "auto",
+            "multiselect": false,
+            "options": [
+             "auto",
+             "1:1",
+             "2:3",
+             "3:2",
+             "3:4",
+             "4:3",
+             "4:5",
+             "5:4",
+             "9:16",
+             "16:9",
+             "21:9",
+             "1:4",
+             "4:1",
+             "1:8",
+             "8:1"
+            ]
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "8K",
+        "inputs": {
+         "required": {
+          "aspect_ratio": [
+           "COMBO",
+           {
+            "tooltip": "'auto' lets the model choose. At 2K and above with input images, it uses the first image's ratio if it is in this list; otherwise the output follows the input's shape.",
+            "default": "auto",
+            "multiselect": false,
+            "options": [
+             "auto",
+             "1:1",
+             "2:3",
+             "3:2",
+             "3:4",
+             "4:3",
+             "4:5",
+             "5:4",
+             "9:16",
+             "16:9",
+             "21:9",
+             "1:4",
+             "4:1",
+             "1:8",
+             "8:1"
+            ]
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "custom",
+        "inputs": {
+         "required": {
+          "width": [
+           "INT",
+           {
+            "default": 1536,
+            "min": 512,
+            "max": 5632,
+            "step": 32
+           }
+          ],
+          "height": [
+           "INT",
+           {
+            "default": 1024,
+            "min": 512,
+            "max": 5632,
+            "step": 32
+           }
+          ]
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "background": [
+     "COMBO",
+     {
+      "tooltip": "'transparent' returns images with an alpha channel. 'auto' lets the model decide.",
+      "default": "auto",
+      "multiselect": false,
+      "options": [
+       "auto",
+       "opaque",
+       "transparent"
+      ]
+     }
+    ],
+    "thinking_level": [
+     "COMBO",
+     {
+      "default": "MEDIUM",
+      "multiselect": false,
+      "options": [
+       "MINIMAL",
+       "MEDIUM",
+       "HIGH"
+      ]
+     }
+    ],
+    "seed": [
+     "INT",
+     {
+      "tooltip": "The model ignores the seed. Change it to run the node again with the same inputs.",
+      "default": 42,
+      "min": 0,
+      "max": 18446744073709551615,
+      "control_after_generate": true
+     }
+    ],
+    "response_modalities": [
+     "COMBO",
+     {
+      "advanced": true,
+      "multiselect": false,
+      "options": [
+       "IMAGE",
+       "IMAGE+TEXT"
+      ]
+     }
+    ]
+   },
+   "optional": {
+    "system_prompt": [
+     "STRING",
+     {
+      "tooltip": "Foundational instructions that dictate an AI's behavior.",
+      "advanced": true,
+      "default": "You are an expert image-generation engine. You must ALWAYS produce an image.\nInterpret all user input\u2014regardless of format, intent, or abstraction\u2014as literal visual directives for image composition.\nIf a prompt is conversational or lacks specific visual details, you must creatively invent a concrete visual scenario that depicts the concept.\nPrioritize generating the visual representation above any text, formatting, or conversational requests.",
+      "multiline": true
+     }
+    ]
+   },
+   "hidden": {
+    "auth_token_comfy_org": [
+     "AUTH_TOKEN_COMFY_ORG"
+    ],
+    "api_key_comfy_org": [
+     "API_KEY_COMFY_ORG"
+    ],
+    "unique_id": [
+     "UNIQUE_ID"
+    ],
+    "comfy_usage_source": [
+     "COMFY_USAGE_SOURCE"
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "images",
+    "prompt",
+    "resolution",
+    "background",
+    "thinking_level",
+    "seed",
+    "response_modalities"
+   ],
+   "optional": [
+    "system_prompt"
+   ],
+   "hidden": [
+    "auth_token_comfy_org",
+    "api_key_comfy_org",
+    "unique_id",
+    "comfy_usage_source"
+   ]
+  },
+  "is_input_list": false,
+  "output": [
+   "IMAGE",
+   "STRING"
+  ],
+  "output_is_list": [
+   true,
+   false
+  ],
+  "output_name": [
+   "images",
+   "text"
+  ],
+  "output_tooltips": [
+   "Same-size images come out as one batch. If sizes differ, each image comes out separately and the next nodes run once per image.",
+   null
+  ],
+  "output_matchtypes": null,
+  "name": "GeminiNanoBanana3",
+  "display_name": "Gemini Nano Banana 3",
+  "description": "Generate or edit images with Gemini Nano Banana 3.",
+  "python_module": "comfy_api_nodes.nodes_gemini",
+  "category": "partner/image/Gemini",
+  "output_node": false,
+  "deprecated": false,
+  "experimental": false,
+  "dev_only": false,
+  "api_node": true,
+  "price_badge": {
+   "engine": "jsonata",
+   "depends_on": {
+    "widgets": [
+     {
+      "name": "resolution",
+      "type": "COMFY_DYNAMICCOMBO_V3"
+     },
+     {
+      "name": "thinking_level",
+      "type": "COMBO"
+     }
+    ],
+    "inputs": [],
+    "input_groups": []
+   },
+   "expr": "\n                (\n                  $image := {\"1k\": 0.048048, \"2k\": 0.072072, \"4k\": 0.162162, \"8k\": 0.486486, \"custom\": 0.072072};\n                  $thinking := {\"minimal\": 0, \"medium\": 0.010725, \"high\": 0.01769625};\n                  {\n                    \"type\":\"usd\",\n                    \"usd\": $lookup($image, widgets.resolution) + $lookup($thinking, widgets.thinking_level),\n                    \"format\":{\"suffix\":\"/Image\",\"approximate\":true}\n                  }\n                )\n                "
+  },
+  "search_aliases": null,
+  "essentials_category": null,
+  "has_intermediate_output": false
+ }
+}

@@ -1,0 +1,115 @@
+{
+ "comfy_interface": {
+  "version": 1,
+  "display_name": "Remove Background (BiRefNet)",
+  "category": "image",
+  "description": "Cuts the subject out of an image and returns it with a transparent background. Converted from ComfyUI's Remove Background (BiRefNet) blueprint, which backs Comfy Desktop's Remove Background app.",
+  "inputs": [
+   {
+    "name": "image",
+    "node_id": "1",
+    "input": "image",
+    "type": "File",
+    "label": "Image"
+   },
+   {
+    "name": "model",
+    "node_id": "2",
+    "input": "bg_removal_name",
+    "type": "Model",
+    "family": "background-removal",
+    "default": "birefnet.safetensors"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "cutout",
+    "node_id": "6",
+    "kind": "Image",
+    "role": "cutout",
+    "hints": {
+     "blender": {
+      "alpha": true
+     }
+    }
+   }
+  ]
+ },
+ "prompt": {
+  "1": {
+   "class_type": "LoadImage",
+   "_meta": {
+    "title": "Image"
+   },
+   "inputs": {
+    "image": "input.png"
+   }
+  },
+  "2": {
+   "class_type": "LoadBackgroundRemovalModel",
+   "_meta": {
+    "title": "Load Background Removal Model"
+   },
+   "inputs": {
+    "bg_removal_name": "birefnet.safetensors"
+   }
+  },
+  "3": {
+   "class_type": "RemoveBackground",
+   "_meta": {
+    "title": "Remove Background"
+   },
+   "inputs": {
+    "bg_removal_model": [
+     "2",
+     0
+    ],
+    "image": [
+     "1",
+     0
+    ]
+   }
+  },
+  "4": {
+   "class_type": "InvertMask",
+   "_meta": {
+    "title": "Invert Mask"
+   },
+   "inputs": {
+    "mask": [
+     "3",
+     0
+    ]
+   }
+  },
+  "5": {
+   "class_type": "JoinImageWithAlpha",
+   "_meta": {
+    "title": "Join Image with Alpha"
+   },
+   "inputs": {
+    "image": [
+     "1",
+     0
+    ],
+    "alpha": [
+     "4",
+     0
+    ]
+   }
+  },
+  "6": {
+   "class_type": "SaveImage",
+   "_meta": {
+    "title": "Save cutout"
+   },
+   "inputs": {
+    "filename_prefix": "remove_background",
+    "images": [
+     "5",
+     0
+    ]
+   }
+  }
+ }
+}

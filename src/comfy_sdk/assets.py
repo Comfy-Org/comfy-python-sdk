@@ -114,10 +114,22 @@ class _AssetBase:
 
     @property
     def hash(self) -> str:
-        """The local blake3 (computed once, lazily)."""
+        """The local blake3 (computed once, lazily).
+
+        Raises ``RuntimeError`` when blake3 isn't installed and the asset has
+        not been uploaded yet (an uploaded asset carries the server's hash).
+        """
         if self._hash is None:
             self._hash = self._hasher()
         return self._hash
+
+    def _digest(self) -> str | None:
+        """The hash for the dedup probe, or ``None`` when blake3 is unavailable."""
+        try:
+            return self.hash
+        except _hashing.HashUnavailable:
+            _hashing.warn_unavailable_once()
+            return None
 
     @property
     def created_new(self) -> bool | None:
@@ -180,9 +192,9 @@ class Asset(_AssetBase):
             self._check_project(project_id)
             if self._id is not None:
                 return self._id
-            digest = self.hash
+            digest = self._digest()
             with translating():
-                asset = self._existing(digest, project_id)
+                asset = None if digest is None else self._existing(digest, project_id)
                 if asset is None:
                     self._bound_project = project_id  # before the key is first sent
                     fh, size = self._opener()
@@ -296,9 +308,9 @@ class AsyncAsset(_AssetBase):
             self._check_project(project_id)
             if self._id is not None:
                 return self._id
-            digest = self.hash
+            digest = self._digest()
             with translating():
-                asset = await self._existing(digest, project_id)
+                asset = None if digest is None else await self._existing(digest, project_id)
                 if asset is None:
                     self._bound_project = project_id  # before the key is first sent
                     fh, size = self._opener()

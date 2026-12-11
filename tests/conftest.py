@@ -146,6 +146,9 @@ class ServerState:
     # Set to a list of output dicts (see `_output_json`) to test a job with
     # multiple outputs, each backed by a distinct asset id.
     job_outputs: list[dict] | None = None
+    # Body of GET /api/object_info (Cloud's node catalog); None answers 404.
+    object_info: dict | None = None
+    object_info_hits: int = 0
     # GET /jobs/{id}/workflow response. `job_workflow_not_found=True` answers
     # 404 job_not_found instead, for the missing-job path.
     job_workflow_graph: dict[str, Any] = field(
@@ -761,6 +764,13 @@ def _make_handler(state: ServerState):
             if self._serve_projects():
                 return
 
+            if urlsplit(self.path).path == "/api/object_info":
+                state.object_info_hits += 1
+                if state.object_info is None:
+                    self._err(404, "not_found")
+                else:
+                    self._json(200, state.object_info)
+                return
             m = re.match(r"/api/v2/assets/([^/]+)/content$", self.path)
             if m:
                 if m.group(1) in state.deleted_assets:

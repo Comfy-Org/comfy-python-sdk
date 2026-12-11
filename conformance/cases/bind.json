@@ -1,0 +1,2393 @@
+{
+ "suite": "bind",
+ "cases": [
+  {
+   "id": "bind/txt2img_api/set_seed_42",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "seed",
+    "value": 42
+   },
+   "expect": {
+    "ok": 42
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_seed_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "seed",
+    "value": 0
+   },
+   "expect": {
+    "ok": 0
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_seed_neg1",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "seed",
+    "value": -1
+   },
+   "expect": {
+    "ok": -1
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_seed_str_42",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "seed",
+    "value": "42"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_seed_9223372036854775808",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "seed",
+    "value": 9223372036854775808
+   },
+   "expect": {
+    "ok": 9223372036854775808
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_seed_1_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "seed",
+    "value": 1.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_seed_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "seed",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_steps_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "steps",
+    "value": 7
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_steps_str_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "steps",
+    "value": "7"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_steps_7_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "steps",
+    "value": 7.0
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_steps_7_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "steps",
+    "value": 7.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_steps_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "steps",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_steps_neg100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "steps",
+    "value": -100000
+   },
+   "expect": {
+    "ok": -100000
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_steps_100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "steps",
+    "value": 100000
+   },
+   "expect": {
+    "ok": 100000
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_steps_seven",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "steps",
+    "value": "seven"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_cfg_1_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "cfg",
+    "value": 1.5
+   },
+   "expect": {
+    "ok": 1.5
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_cfg_2",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "cfg",
+    "value": 2
+   },
+   "expect": {
+    "ok": 2.0
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_cfg_str_2_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "cfg",
+    "value": "2.5"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_cfg_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "cfg",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_cfg_x",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "cfg",
+    "value": "x"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_denoise_1_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "denoise",
+    "value": 1.5
+   },
+   "expect": {
+    "ok": 1.5
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_denoise_2",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "denoise",
+    "value": 2
+   },
+   "expect": {
+    "ok": 2.0
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_denoise_str_2_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "denoise",
+    "value": "2.5"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_denoise_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "denoise",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_denoise_x",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "denoise",
+    "value": "x"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_ckpt_name_some_model_safetensors",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "ckpt_name",
+    "value": "some_model.safetensors"
+   },
+   "expect": {
+    "ok": "some_model.safetensors"
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_ckpt_name_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "ckpt_name",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_width_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "width",
+    "value": 7
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_width_str_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "width",
+    "value": "7"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_width_7_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "width",
+    "value": 7.0
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_width_7_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "width",
+    "value": 7.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_width_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "width",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_width_neg100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "width",
+    "value": -100000
+   },
+   "expect": {
+    "ok": -100000
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_width_100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "width",
+    "value": 100000
+   },
+   "expect": {
+    "ok": 100000
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_width_seven",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "width",
+    "value": "seven"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_height_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "height",
+    "value": 7
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_height_str_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "height",
+    "value": "7"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_height_7_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "height",
+    "value": 7.0
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_height_7_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "height",
+    "value": 7.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_height_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "height",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_height_neg100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "height",
+    "value": -100000
+   },
+   "expect": {
+    "ok": -100000
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_height_100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "height",
+    "value": 100000
+   },
+   "expect": {
+    "ok": 100000
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_height_seven",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "height",
+    "value": "seven"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_batch_size_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "batch_size",
+    "value": 7
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_batch_size_str_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "batch_size",
+    "value": "7"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_batch_size_7_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "batch_size",
+    "value": 7.0
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_batch_size_7_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "batch_size",
+    "value": 7.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_batch_size_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "batch_size",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_batch_size_neg100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "batch_size",
+    "value": -100000
+   },
+   "expect": {
+    "ok": -100000
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_batch_size_100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "batch_size",
+    "value": 100000
+   },
+   "expect": {
+    "ok": 100000
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_batch_size_seven",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "batch_size",
+    "value": "seven"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_prompt_a_heroic_corgi",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "prompt",
+    "value": "a heroic corgi"
+   },
+   "expect": {
+    "ok": "a heroic corgi"
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_prompt_empty",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "prompt",
+    "value": ""
+   },
+   "expect": {
+    "ok": ""
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_prompt_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "prompt",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_prompt_null",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "prompt",
+    "value": null
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_prompt_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "prompt",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_negative_prompt_a_heroic_corgi",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "negative_prompt",
+    "value": "a heroic corgi"
+   },
+   "expect": {
+    "ok": "a heroic corgi"
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_negative_prompt_empty",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "negative_prompt",
+    "value": ""
+   },
+   "expect": {
+    "ok": ""
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_negative_prompt_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "negative_prompt",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_negative_prompt_null",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "negative_prompt",
+    "value": null
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_negative_prompt_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "negative_prompt",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/set_unknown_input",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/txt2img_api.json",
+   "set": {
+    "name": "no_such_input",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "unknown_input"
+    }
+   }
+  },
+  {
+   "id": "bind/txt2img_api/materialize",
+   "feature": "bind.materialize",
+   "workflow": "workflows/txt2img_api.json",
+   "values": {
+    "seed": 1234567
+   },
+   "expect": {
+    "graph": {
+     "3": {
+      "class_type": "KSampler",
+      "_meta": {
+       "title": "KSampler"
+      },
+      "inputs": {
+       "seed": 1234567,
+       "steps": 20,
+       "cfg": 8.0,
+       "sampler_name": "euler",
+       "scheduler": "normal",
+       "denoise": 1.0,
+       "model": [
+        "4",
+        0
+       ],
+       "positive": [
+        "6",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "latent_image": [
+        "5",
+        0
+       ]
+      }
+     },
+     "4": {
+      "class_type": "CheckpointLoaderSimple",
+      "_meta": {
+       "title": "Load Checkpoint"
+      },
+      "inputs": {
+       "ckpt_name": "sd_xl_base_1.0.safetensors"
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentImage",
+      "_meta": {
+       "title": "Empty Latent Image"
+      },
+      "inputs": {
+       "width": 1024,
+       "height": 1024,
+       "batch_size": 1
+      }
+     },
+     "6": {
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+       "title": "CLIP Text Encode (Prompt)"
+      },
+      "inputs": {
+       "text": "mossy cobblestone, top-down",
+       "clip": [
+        "4",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+       "title": "CLIP Text Encode (Negative Prompt)"
+      },
+      "inputs": {
+       "text": "blurry, text",
+       "clip": [
+        "4",
+        1
+       ]
+      }
+     },
+     "8": {
+      "class_type": "VAEDecode",
+      "_meta": {
+       "title": "VAE Decode"
+      },
+      "inputs": {
+       "samples": [
+        "3",
+        0
+       ],
+       "vae": [
+        "4",
+        2
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "_meta": {
+       "title": "Albedo"
+      },
+      "inputs": {
+       "filename_prefix": "albedo",
+       "images": [
+        "8",
+        0
+       ]
+      }
+     },
+     "10": {
+      "class_type": "PreviewImage",
+      "_meta": {
+       "title": "Preview Image"
+      },
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    },
+    "inputs": {
+     "seed": 1234567,
+     "steps": 20,
+     "cfg": 8.0,
+     "denoise": 1.0,
+     "ckpt_name": "sd_xl_base_1.0.safetensors",
+     "width": 1024,
+     "height": 1024,
+     "batch_size": 1,
+     "prompt": "mossy cobblestone, top-down",
+     "negative_prompt": "blurry, text"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_prompt_a_heroic_corgi",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "prompt",
+    "value": "a heroic corgi"
+   },
+   "expect": {
+    "ok": "a heroic corgi"
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_prompt_empty",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "prompt",
+    "value": ""
+   },
+   "expect": {
+    "ok": ""
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_prompt_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "prompt",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_prompt_null",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "prompt",
+    "value": null
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_prompt_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "prompt",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_seed_42",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "seed",
+    "value": 42
+   },
+   "expect": {
+    "ok": 42
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_seed_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "seed",
+    "value": 0
+   },
+   "expect": {
+    "ok": 0
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_seed_neg1",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "seed",
+    "value": -1
+   },
+   "expect": {
+    "ok": -1
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_seed_str_42",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "seed",
+    "value": "42"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_seed_9223372036854775808",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "seed",
+    "value": 9223372036854775808
+   },
+   "expect": {
+    "ok": 9223372036854775808
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_seed_1_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "seed",
+    "value": 1.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_seed_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "seed",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_steps_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "steps",
+    "value": 7
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_steps_str_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "steps",
+    "value": "7"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_steps_7_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "steps",
+    "value": 7.0
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_steps_7_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "steps",
+    "value": 7.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_steps_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "steps",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_steps_neg100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "steps",
+    "value": -100000
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_steps_100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "steps",
+    "value": 100000
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_steps_seven",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "steps",
+    "value": "seven"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_sampler_euler",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "sampler",
+    "value": "euler"
+   },
+   "expect": {
+    "ok": "euler"
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_sampler_not_an_option",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "sampler",
+    "value": "not-an-option"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_sampler_1",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "sampler",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_checkpoint_some_model_safetensors",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "checkpoint",
+    "value": "some_model.safetensors"
+   },
+   "expect": {
+    "ok": "some_model.safetensors"
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_checkpoint_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "checkpoint",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/set_unknown_input",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "set": {
+    "name": "no_such_input",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "unknown_input"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/materialize",
+   "feature": "bind.materialize",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "values": {
+    "seed": 1234567
+   },
+   "expect": {
+    "graph": {
+     "3": {
+      "class_type": "KSampler",
+      "_meta": {
+       "title": "KSampler"
+      },
+      "inputs": {
+       "seed": 1234567,
+       "steps": 20,
+       "cfg": 8.0,
+       "sampler_name": "euler",
+       "scheduler": "normal",
+       "denoise": 1.0,
+       "model": [
+        "4",
+        0
+       ],
+       "positive": [
+        "6",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "latent_image": [
+        "5",
+        0
+       ]
+      }
+     },
+     "4": {
+      "class_type": "CheckpointLoaderSimple",
+      "_meta": {
+       "title": "Load Checkpoint"
+      },
+      "inputs": {
+       "ckpt_name": "sd_xl_base_1.0.safetensors"
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentImage",
+      "_meta": {
+       "title": "Empty Latent Image"
+      },
+      "inputs": {
+       "width": 1024,
+       "height": 1024,
+       "batch_size": 1
+      }
+     },
+     "6": {
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+       "title": "CLIP Text Encode (Prompt)"
+      },
+      "inputs": {
+       "text": "mossy cobblestone, top-down",
+       "clip": [
+        "4",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+       "title": "CLIP Text Encode (Negative Prompt)"
+      },
+      "inputs": {
+       "text": "blurry, text",
+       "clip": [
+        "4",
+        1
+       ]
+      }
+     },
+     "8": {
+      "class_type": "VAEDecode",
+      "_meta": {
+       "title": "VAE Decode"
+      },
+      "inputs": {
+       "samples": [
+        "3",
+        0
+       ],
+       "vae": [
+        "4",
+        2
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "_meta": {
+       "title": "Albedo"
+      },
+      "inputs": {
+       "filename_prefix": "albedo",
+       "images": [
+        "8",
+        0
+       ]
+      }
+     },
+     "10": {
+      "class_type": "PreviewImage",
+      "_meta": {
+       "title": "Preview Image"
+      },
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    },
+    "inputs": {
+     "prompt": "mossy cobblestone, top-down",
+     "seed": 1234567,
+     "steps": 20,
+     "sampler": "euler",
+     "checkpoint": "sd_xl_base_1.0.safetensors"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/preset_Draft",
+   "feature": "bind.presets",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "preset": "Draft",
+   "expect": {
+    "ok": {
+     "steps": 8,
+     "sampler": "euler"
+    }
+   }
+  },
+  {
+   "id": "bind/wrapper_comfy_interface/preset_Final",
+   "feature": "bind.presets",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "preset": "Final",
+   "expect": {
+    "ok": {
+     "steps": 30,
+     "sampler": "dpmpp_2m"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_scene_inputs_reference_png",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "scene",
+    "value": "inputs/reference.png"
+   },
+   "expect": {
+    "ok": "inputs/reference.png"
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_scene_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "scene",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_prompt_a_heroic_corgi",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "prompt",
+    "value": "a heroic corgi"
+   },
+   "expect": {
+    "ok": "a heroic corgi"
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_prompt_empty",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "prompt",
+    "value": ""
+   },
+   "expect": {
+    "ok": ""
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_prompt_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "prompt",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_prompt_null",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "prompt",
+    "value": null
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_prompt_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "prompt",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_resolution_1K",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "resolution",
+    "value": "1K"
+   },
+   "expect": {
+    "ok": "1K"
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_resolution_not_an_option",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "resolution",
+    "value": "not-an-option"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_resolution_1",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "resolution",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_aspect_ratio_auto",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "aspect_ratio",
+    "value": "auto"
+   },
+   "expect": {
+    "ok": "auto"
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_aspect_ratio_not_an_option",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "aspect_ratio",
+    "value": "not-an-option"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_aspect_ratio_1",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "aspect_ratio",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_thinking_MINIMAL",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "thinking",
+    "value": "MINIMAL"
+   },
+   "expect": {
+    "ok": "MINIMAL"
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_thinking_not_an_option",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "thinking",
+    "value": "not-an-option"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_thinking_1",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "thinking",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/set_unknown_input",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "set": {
+    "name": "no_such_input",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "unknown_input"
+    }
+   }
+  },
+  {
+   "id": "bind/restyle_scene_nb3/materialize",
+   "feature": "bind.materialize",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "values": {
+    "scene": "inputs/reference.png"
+   },
+   "expect": {
+    "graph": {
+     "10": {
+      "class_type": "LoadImage",
+      "_meta": {
+       "title": "Scene render"
+      },
+      "inputs": {
+       "image": "inputs/reference.png"
+      }
+     },
+     "11": {
+      "class_type": "GeminiNanoBanana3",
+      "_meta": {
+       "title": "Nano Banana 3"
+      },
+      "inputs": {
+       "prompt": "Restyle this 3D scene as a hand-painted watercolor illustration. Keep the composition, camera and every object in place.",
+       "resolution": "1K",
+       "resolution.aspect_ratio": "auto",
+       "background": "auto",
+       "thinking_level": "MEDIUM",
+       "seed": 0,
+       "response_modalities": "IMAGE",
+       "system_prompt": "You are an expert image-generation engine. You must ALWAYS produce an image.\nInterpret all user input—regardless of format, intent, or abstraction—as literal visual directives for image composition.\nIf a prompt is conversational or lacks specific visual details, you must creatively invent a concrete visual scenario that depicts the concept.\nPrioritize generating the visual representation above any text, formatting, or conversational requests.",
+       "images.image_1": [
+        "10",
+        0
+       ]
+      }
+     },
+     "12": {
+      "class_type": "SaveImage",
+      "_meta": {
+       "title": "Save"
+      },
+      "inputs": {
+       "filename_prefix": "blender_restyle",
+       "images": [
+        "11",
+        0
+       ]
+      }
+     }
+    },
+    "inputs": {
+     "scene": "inputs/reference.png",
+     "prompt": "Restyle this 3D scene as a hand-painted watercolor illustration. Keep the composition, camera and every object in place.",
+     "resolution": "1K",
+     "aspect_ratio": "auto",
+     "thinking": "MEDIUM"
+    }
+   }
+  },
+  {
+   "id": "bind/remove_background_birefnet/set_image_inputs_reference_png",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/remove_background_birefnet.json",
+   "set": {
+    "name": "image",
+    "value": "inputs/reference.png"
+   },
+   "expect": {
+    "ok": "inputs/reference.png"
+   }
+  },
+  {
+   "id": "bind/remove_background_birefnet/set_image_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/remove_background_birefnet.json",
+   "set": {
+    "name": "image",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/remove_background_birefnet/set_model_some_model_safetensors",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/remove_background_birefnet.json",
+   "set": {
+    "name": "model",
+    "value": "some_model.safetensors"
+   },
+   "expect": {
+    "ok": "some_model.safetensors"
+   }
+  },
+  {
+   "id": "bind/remove_background_birefnet/set_model_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/remove_background_birefnet.json",
+   "set": {
+    "name": "model",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/remove_background_birefnet/set_unknown_input",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/remove_background_birefnet.json",
+   "set": {
+    "name": "no_such_input",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "unknown_input"
+    }
+   }
+  },
+  {
+   "id": "bind/remove_background_birefnet/materialize",
+   "feature": "bind.materialize",
+   "workflow": "workflows/remove_background_birefnet.json",
+   "values": {
+    "image": "inputs/reference.png"
+   },
+   "expect": {
+    "graph": {
+     "1": {
+      "class_type": "LoadImage",
+      "_meta": {
+       "title": "Image"
+      },
+      "inputs": {
+       "image": "inputs/reference.png"
+      }
+     },
+     "2": {
+      "class_type": "LoadBackgroundRemovalModel",
+      "_meta": {
+       "title": "Load Background Removal Model"
+      },
+      "inputs": {
+       "bg_removal_name": "birefnet.safetensors"
+      }
+     },
+     "3": {
+      "class_type": "RemoveBackground",
+      "_meta": {
+       "title": "Remove Background"
+      },
+      "inputs": {
+       "bg_removal_model": [
+        "2",
+        0
+       ],
+       "image": [
+        "1",
+        0
+       ]
+      }
+     },
+     "4": {
+      "class_type": "InvertMask",
+      "_meta": {
+       "title": "Invert Mask"
+      },
+      "inputs": {
+       "mask": [
+        "3",
+        0
+       ]
+      }
+     },
+     "5": {
+      "class_type": "JoinImageWithAlpha",
+      "_meta": {
+       "title": "Join Image with Alpha"
+      },
+      "inputs": {
+       "image": [
+        "1",
+        0
+       ],
+       "alpha": [
+        "4",
+        0
+       ]
+      }
+     },
+     "6": {
+      "class_type": "SaveImage",
+      "_meta": {
+       "title": "Save cutout"
+      },
+      "inputs": {
+       "filename_prefix": "remove_background",
+       "images": [
+        "5",
+        0
+       ]
+      }
+     }
+    },
+    "inputs": {
+     "image": "inputs/reference.png",
+     "model": "birefnet.safetensors"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_prompt_a_heroic_corgi",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "prompt",
+    "value": "a heroic corgi"
+   },
+   "expect": {
+    "ok": "a heroic corgi"
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_prompt_empty",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "prompt",
+    "value": ""
+   },
+   "expect": {
+    "ok": ""
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_prompt_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "prompt",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_prompt_null",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "prompt",
+    "value": null
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_prompt_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "prompt",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_negative_a_heroic_corgi",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "negative",
+    "value": "a heroic corgi"
+   },
+   "expect": {
+    "ok": "a heroic corgi"
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_negative_empty",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "negative",
+    "value": ""
+   },
+   "expect": {
+    "ok": ""
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_negative_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "negative",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_negative_null",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "negative",
+    "value": null
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_negative_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "negative",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_seed_42",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "seed",
+    "value": 42
+   },
+   "expect": {
+    "ok": 42
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_seed_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "seed",
+    "value": 0
+   },
+   "expect": {
+    "ok": 0
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_seed_neg1",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "seed",
+    "value": -1
+   },
+   "expect": {
+    "ok": -1
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_seed_str_42",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "seed",
+    "value": "42"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_seed_9223372036854775808",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "seed",
+    "value": 9223372036854775808
+   },
+   "expect": {
+    "ok": 9223372036854775808
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_seed_1_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "seed",
+    "value": 1.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_seed_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "seed",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_steps_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "steps",
+    "value": 7
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_steps_str_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "steps",
+    "value": "7"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_steps_7_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "steps",
+    "value": 7.0
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_steps_7_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "steps",
+    "value": 7.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_steps_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "steps",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_steps_neg100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "steps",
+    "value": -100000
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_steps_100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "steps",
+    "value": 100000
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_steps_seven",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "steps",
+    "value": "seven"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/set_unknown_input",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/seamless_texture.json",
+   "set": {
+    "name": "no_such_input",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "unknown_input"
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/materialize",
+   "feature": "bind.materialize",
+   "workflow": "workflows/seamless_texture.json",
+   "values": {
+    "seed": 1234567
+   },
+   "expect": {
+    "graph": {
+     "3": {
+      "class_type": "KSampler",
+      "_meta": {
+       "title": "KSampler"
+      },
+      "inputs": {
+       "seed": 1234567,
+       "steps": 20,
+       "cfg": 8.0,
+       "sampler_name": "euler",
+       "scheduler": "normal",
+       "denoise": 1.0,
+       "model": [
+        "4",
+        0
+       ],
+       "positive": [
+        "6",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "latent_image": [
+        "5",
+        0
+       ]
+      }
+     },
+     "4": {
+      "class_type": "CheckpointLoaderSimple",
+      "_meta": {
+       "title": "Load Checkpoint"
+      },
+      "inputs": {
+       "ckpt_name": "v1-5-pruned-emaonly-fp16.safetensors"
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentImage",
+      "_meta": {
+       "title": "Empty Latent Image"
+      },
+      "inputs": {
+       "width": 512,
+       "height": 512,
+       "batch_size": 1
+      }
+     },
+     "6": {
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+       "title": "CLIP Text Encode (Prompt)"
+      },
+      "inputs": {
+       "text": "seamless tileable texture of mossy cobblestone, top-down, flat even lighting, highly detailed",
+       "clip": [
+        "4",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+       "title": "CLIP Text Encode (Negative Prompt)"
+      },
+      "inputs": {
+       "text": "perspective, shadows, seams, borders, text, watermark, blurry",
+       "clip": [
+        "4",
+        1
+       ]
+      }
+     },
+     "8": {
+      "class_type": "VAEDecode",
+      "_meta": {
+       "title": "VAE Decode"
+      },
+      "inputs": {
+       "samples": [
+        "3",
+        0
+       ],
+       "vae": [
+        "4",
+        2
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "_meta": {
+       "title": "Save Image"
+      },
+      "inputs": {
+       "filename_prefix": "blender_texture",
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    },
+    "inputs": {
+     "prompt": "seamless tileable texture of mossy cobblestone, top-down, flat even lighting, highly detailed",
+     "negative": "perspective, shadows, seams, borders, text, watermark, blurry",
+     "seed": 1234567,
+     "steps": 20
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/preset_Draft",
+   "feature": "bind.presets",
+   "workflow": "workflows/seamless_texture.json",
+   "preset": "Draft",
+   "expect": {
+    "ok": {
+     "steps": 8
+    }
+   }
+  },
+  {
+   "id": "bind/seamless_texture/preset_Final",
+   "feature": "bind.presets",
+   "workflow": "workflows/seamless_texture.json",
+   "preset": "Final",
+   "expect": {
+    "ok": {
+     "steps": 30
+    }
+   }
+  }
+ ]
+}
