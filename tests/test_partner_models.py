@@ -137,7 +137,7 @@ def test_bind_model_pulls_the_interface_from_the_node_catalog(server: Any) -> No
     }
     with Comfy(api_key="key") as client:
         router = Session(client)
-        happywan = router.bind_model("wan/happywan")
+        happywan = router.bind_model("wan/happywan", source="auto")
         assert happywan.interface.origin == "partner_node"
         happywan.set("prompt", "a heroic corgi")
         happywan.set("duration", "5")
@@ -174,7 +174,7 @@ def test_nano_banana_results_take_the_nodes_output_names(server: Any) -> None:
     }
     with Comfy(api_key="key") as client:
         router = Session(client)
-        banana = router.bind_model("vertexai/gemini-nano-banana-pro-3")
+        banana = router.bind_model("vertexai/gemini-nano-banana-pro-3", source="auto")
         banana.update({"prompt": "a heroic corgi", "response_modalities": "IMAGE+TEXT"})
         run = router.run(banana)
     assert run.output("images").read() == png and run.output("text").text == "A corgi."
@@ -188,7 +188,7 @@ def test_falls_back_to_the_schema_when_the_node_is_missing(server: Any) -> None:
     )
     with Comfy(api_key="key") as client:
         router = Session(client)
-        banana = router.bind_model("vertexai/gemini-nano-banana-pro-3")
+        banana = router.bind_model("vertexai/gemini-nano-banana-pro-3", source="auto")
         assert banana.interface.origin == "model_schema"
         assert banana.interface.hints["router"]["partner_fallback"] == (
             "GeminiNanoBanana3 not in the catalog"
@@ -211,5 +211,15 @@ def test_source_schema_skips_the_catalog(server: Any) -> None:
 async def test_async_bind_from_the_node(server: Any) -> None:
     server.state.object_info = {**HAPPYWAN}
     async with AsyncComfy(api_key="key") as client:
-        model = await AsyncSession(client).bind_model("wan/happywan")
+        model = await AsyncSession(client).bind_model("wan/happywan", source="auto")
     assert model.interface.origin == "partner_node" and model.binding is not None
+
+
+def test_the_schema_is_the_default_source(server: Any) -> None:
+    server.state.object_info = {**HAPPYWAN}
+    server.state.schema_models.add("wan/happywan")
+    server.state.schema_document = json.loads((ROUTER / "wan_happywan.json").read_text("utf-8"))
+    with Comfy(api_key="key") as client:
+        model = Session(client).bind_model("wan/happywan")
+    assert model.interface.origin == "model_schema" and model.binding is None
+    assert server.state.object_info_hits == 0

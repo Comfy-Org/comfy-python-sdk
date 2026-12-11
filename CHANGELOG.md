@@ -26,6 +26,11 @@ the fuller account of each version, including verification notes.
   - `Session` and `AsyncSession`: run a bound workflow on a backend and read its results by
     output name. `Preflight` checks reachability, the key, missing nodes and input problems
     before a run, and `SpendNotAllowed` refuses a run that spends credits unless allowed.
+  - Router models with the same interface: `Session.bind_model(model)` reads a model's
+    published schema into a `WorkflowInterface`, enforcing its ranges, enums, excluded
+    values and patterns, then `Session.run()` builds the native request and reads results
+    by output name (`ModelRun`). Reading the interface from a model's Partner Node
+    (`source="partner_node"`) is experimental.
   - Provenance records of what produced each result, `HostBridge` for host apps with a
     main-thread rule, and `discover_local` / `start_proxy` for a local ComfyUI behind
     comfy-api-proxy.

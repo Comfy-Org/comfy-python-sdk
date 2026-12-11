@@ -4,6 +4,7 @@
  "suites": {
   "interface": 27,
   "bind": 145,
-  "provenance": 15
+  "provenance": 15,
+  "model": 23
  }
 }

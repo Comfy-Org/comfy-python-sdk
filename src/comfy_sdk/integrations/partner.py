@@ -6,9 +6,10 @@ Its definition, in the node catalog (``/object_info``), already holds what a
 raw model schema lacks: the fields that are really required, sensible
 defaults, choices with labels, per-model branches and named outputs.
 
-So when the backend is Router, :meth:`Session.bind_model` pulls the model's
-interface from its Partner Node in Cloud's node catalog, readable with the
-same Comfy API key. The schema is the fallback.
+Experimental. :meth:`Session.bind_model` reads a model's published schema by
+default; ``source="partner_node"`` (or ``"auto"``, Partner Node first) pulls
+the interface from the model's Partner Node in Cloud's node catalog instead,
+readable with the same Comfy API key.
 
 The catalog does not yet say which Router model a node calls, nor how each
 node input becomes a field of the native request. Until Partner Nodes publish

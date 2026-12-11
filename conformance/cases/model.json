@@ -1,0 +1,781 @@
+{
+ "suite": "model",
+ "cases": [
+  {
+   "id": "model/flux_2_pro/interface",
+   "feature": "router.model_interface",
+   "schema": "models/flux_2_pro.json",
+   "expect": {
+    "origin": "model_schema",
+    "manifest": {
+     "version": 1,
+     "display_name": "bfl/flux-2-pro",
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "",
+       "input": "prompt",
+       "type": "Text",
+       "tooltip": "Text description of the image to generate.",
+       "hints": {
+        "required": true
+       }
+      },
+      {
+       "name": "height",
+       "node_id": "",
+       "input": "height",
+       "type": "Int",
+       "tooltip": "Height of the image.",
+       "default": 1024,
+       "min": 256.0,
+       "max": 2048.0
+      },
+      {
+       "name": "input_image",
+       "node_id": "",
+       "input": "input_image",
+       "type": "File",
+       "tooltip": "Base64 encoded image for image-to-image generation.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "input_image_2",
+       "node_id": "",
+       "input": "input_image_2",
+       "type": "File",
+       "tooltip": "Base64 encoded image for image-to-image generation.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "input_image_3",
+       "node_id": "",
+       "input": "input_image_3",
+       "type": "File",
+       "tooltip": "Base64 encoded image for image-to-image generation.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "input_image_4",
+       "node_id": "",
+       "input": "input_image_4",
+       "type": "File",
+       "tooltip": "Base64 encoded image for image-to-image generation.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "input_image_5",
+       "node_id": "",
+       "input": "input_image_5",
+       "type": "File",
+       "tooltip": "Base64 encoded image for image-to-image generation.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "input_image_6",
+       "node_id": "",
+       "input": "input_image_6",
+       "type": "File",
+       "tooltip": "Base64 encoded image for image-to-image generation.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "input_image_7",
+       "node_id": "",
+       "input": "input_image_7",
+       "type": "File",
+       "tooltip": "Base64 encoded image for image-to-image generation.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "input_image_8",
+       "node_id": "",
+       "input": "input_image_8",
+       "type": "File",
+       "tooltip": "Base64 encoded image for image-to-image generation.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "input_image_9",
+       "node_id": "",
+       "input": "input_image_9",
+       "type": "File",
+       "tooltip": "Base64 encoded image for image-to-image generation.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "output_format",
+       "node_id": "",
+       "input": "output_format",
+       "type": "Enum",
+       "tooltip": "Output format for the generated image.",
+       "default": "jpeg",
+       "options": [
+        "jpeg",
+        "png"
+       ]
+      },
+      {
+       "name": "prompt_upsampling",
+       "node_id": "",
+       "input": "prompt_upsampling",
+       "type": "Bool",
+       "tooltip": "Automatically modify prompt for generation.",
+       "default": true
+      },
+      {
+       "name": "safety_tolerance",
+       "node_id": "",
+       "input": "safety_tolerance",
+       "type": "Int",
+       "tooltip": "Moderation tolerance level (Flux 2 Max only).",
+       "default": 2,
+       "min": 0.0,
+       "max": 5.0
+      },
+      {
+       "name": "seed",
+       "node_id": "",
+       "input": "seed",
+       "type": "Seed",
+       "tooltip": "Seed for reproducibility."
+      },
+      {
+       "name": "width",
+       "node_id": "",
+       "input": "width",
+       "type": "Int",
+       "tooltip": "Width of the image.",
+       "default": 1024,
+       "min": 256.0,
+       "max": 2048.0
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "",
+       "kind": "Image"
+      }
+     ],
+     "hints": {
+      "router": {
+       "model": "bfl/flux-2-pro",
+       "input_family": "flat",
+       "output_family": "bfl",
+       "skipped_inputs": [],
+       "input_schema_authored": true
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "model/flux_2_pro/set_width_1024",
+   "feature": "router.model_interface",
+   "schema": "models/flux_2_pro.json",
+   "set": {
+    "name": "width",
+    "value": 1024
+   },
+   "expect": {
+    "ok": 1024
+   }
+  },
+  {
+   "id": "model/flux_2_pro/set_width_9999",
+   "feature": "router.model_interface",
+   "schema": "models/flux_2_pro.json",
+   "set": {
+    "name": "width",
+    "value": 9999
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "model/flux_2_pro/set_output_format_gif",
+   "feature": "router.model_interface",
+   "schema": "models/flux_2_pro.json",
+   "set": {
+    "name": "output_format",
+    "value": "gif"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "model/flux_2_pro/set_seed_7",
+   "feature": "router.model_interface",
+   "schema": "models/flux_2_pro.json",
+   "set": {
+    "name": "seed",
+    "value": 7
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "model/flux_2_pro/body",
+   "feature": "router.model_body",
+   "schema": "models/flux_2_pro.json",
+   "values": {
+    "prompt": "a heroic corgi",
+    "width": 1024,
+    "height": 768,
+    "seed": 42
+   },
+   "expect": {
+    "body": {
+     "prompt": "a heroic corgi",
+     "height": 768,
+     "seed": 42,
+     "width": 1024
+    },
+    "inputs": {
+     "prompt": "a heroic corgi",
+     "height": 768,
+     "seed": 42,
+     "width": 1024
+    }
+   }
+  },
+  {
+   "id": "model/gemini_nano_banana_pro_3/interface",
+   "feature": "router.model_interface",
+   "schema": "models/gemini_nano_banana_pro_3.json",
+   "expect": {
+    "origin": "model_schema",
+    "manifest": {
+     "version": 1,
+     "display_name": "vertexai/gemini-nano-banana-pro-3",
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "",
+       "input": "contents",
+       "type": "Text",
+       "hints": {
+        "required": true
+       }
+      },
+      {
+       "name": "image",
+       "node_id": "",
+       "input": "contents",
+       "type": "File",
+       "tooltip": "An optional reference image.",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "aspect_ratio",
+       "node_id": "",
+       "input": "generationConfig.imageConfig.aspectRatio",
+       "type": "Enum",
+       "tooltip": "Optional. Aspect ratio of the generated image. Omit it to let the model choose. It is not needed when `imageSize` is an exact `WIDTHxHEIGHT`, which already fixes the shape.",
+       "options": [
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "9:16",
+        "16:9",
+        "21:9",
+        "1:4",
+        "4:1",
+        "1:8",
+        "8:1"
+       ]
+      },
+      {
+       "name": "image_size",
+       "node_id": "",
+       "input": "generationConfig.imageConfig.imageSize",
+       "type": "String",
+       "tooltip": "Optional. Size of the generated image: one of the named sizes `1K`, `2K`, `4K` or `8K`, or an exact size written as `WIDTHxHEIGHT` in pixels, for example `1536x1024`. An exact size may be at most 2048x2048 pixels in total area and at most 8:1 in either orientation; Vertex AI enforces those two limits, not this schema.",
+       "hints": {
+        "choices": [
+         "1K",
+         "2K",
+         "4K",
+         "8K"
+        ],
+        "pattern": "^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$"
+       }
+      },
+      {
+       "name": "background",
+       "node_id": "",
+       "input": "generationConfig.imageConfig.background",
+       "type": "Enum",
+       "tooltip": "Optional. `TRANSPARENT` asks for a PNG with an alpha channel and a transparent background; `OPAQUE` asks for a solid one; `AUTO` lets the model choose.",
+       "options": [
+        "AUTO",
+        "OPAQUE",
+        "TRANSPARENT"
+       ]
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "",
+       "kind": "Image"
+      },
+      {
+       "name": "text",
+       "node_id": "",
+       "kind": "Text"
+      }
+     ],
+     "hints": {
+      "router": {
+       "model": "vertexai/gemini-nano-banana-pro-3",
+       "input_family": "gemini",
+       "output_family": "gemini",
+       "skipped_inputs": [
+        "generationConfig.imageConfig.imageOutputOptions",
+        "generationConfig.imageConfig.task"
+       ],
+       "input_schema_authored": true
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "model/gemini_nano_banana_pro_3/set_aspect_ratio_16_9",
+   "feature": "router.model_interface",
+   "schema": "models/gemini_nano_banana_pro_3.json",
+   "set": {
+    "name": "aspect_ratio",
+    "value": "16:9"
+   },
+   "expect": {
+    "ok": "16:9"
+   }
+  },
+  {
+   "id": "model/gemini_nano_banana_pro_3/set_aspect_ratio_7_5",
+   "feature": "router.model_interface",
+   "schema": "models/gemini_nano_banana_pro_3.json",
+   "set": {
+    "name": "aspect_ratio",
+    "value": "7:5"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "model/gemini_nano_banana_pro_3/set_image_size_2K",
+   "feature": "router.model_interface",
+   "schema": "models/gemini_nano_banana_pro_3.json",
+   "set": {
+    "name": "image_size",
+    "value": "2K"
+   },
+   "expect": {
+    "ok": "2K"
+   }
+  },
+  {
+   "id": "model/gemini_nano_banana_pro_3/set_image_size_1536x1024",
+   "feature": "router.model_interface",
+   "schema": "models/gemini_nano_banana_pro_3.json",
+   "set": {
+    "name": "image_size",
+    "value": "1536x1024"
+   },
+   "expect": {
+    "ok": "1536x1024"
+   }
+  },
+  {
+   "id": "model/gemini_nano_banana_pro_3/set_image_size_3K",
+   "feature": "router.model_interface",
+   "schema": "models/gemini_nano_banana_pro_3.json",
+   "set": {
+    "name": "image_size",
+    "value": "3K"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "model/gemini_nano_banana_pro_3/set_background_TRANSPARENT",
+   "feature": "router.model_interface",
+   "schema": "models/gemini_nano_banana_pro_3.json",
+   "set": {
+    "name": "background",
+    "value": "TRANSPARENT"
+   },
+   "expect": {
+    "ok": "TRANSPARENT"
+   }
+  },
+  {
+   "id": "model/gemini_nano_banana_pro_3/body",
+   "feature": "router.model_body",
+   "schema": "models/gemini_nano_banana_pro_3.json",
+   "values": {
+    "prompt": "a heroic corgi",
+    "aspect_ratio": "16:9",
+    "image_size": "2K"
+   },
+   "expect": {
+    "body": {
+     "contents": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "text": "a heroic corgi"
+        }
+       ]
+      }
+     ],
+     "generationConfig": {
+      "responseModalities": [
+       "IMAGE"
+      ],
+      "imageConfig": {
+       "aspectRatio": "16:9",
+       "imageSize": "2K"
+      }
+     }
+    },
+    "inputs": {
+     "prompt": "a heroic corgi",
+     "aspect_ratio": "16:9",
+     "image_size": "2K"
+    }
+   }
+  },
+  {
+   "id": "model/wan_happywan/interface",
+   "feature": "router.model_interface",
+   "schema": "models/wan_happywan.json",
+   "expect": {
+    "origin": "model_schema",
+    "manifest": {
+     "version": 1,
+     "display_name": "wan/happywan",
+     "inputs": [
+      {
+       "name": "resolution",
+       "node_id": "",
+       "input": "parameters.resolution",
+       "type": "Enum",
+       "tooltip": "Resolution level of the generated video. Required: the resolution selects the\nbilling rate, so this proxy does not fall back to the upstream default (1080P).\nIt upper-cases the value before it checks it, and returns 400 for a value outside\nthis enum.\n",
+       "options": [
+        "480P",
+        "720P",
+        "1080P"
+       ],
+       "hints": {
+        "required": true
+       }
+      },
+      {
+       "name": "audio_url",
+       "node_id": "",
+       "input": "input.audio_url",
+       "type": "String",
+       "tooltip": "Audio file download URL. Supported formats: mp3 and wav. Cannot be used with reference_video_urls."
+      },
+      {
+       "name": "img_url",
+       "node_id": "",
+       "input": "input.img_url",
+       "type": "File",
+       "tooltip": "First frame image URL or Base64 encoded data. Required for the wan2.5-i2v-preview and\nwan2.6-i2v models. The happyhorse-1.x i2v spellings do NOT take their first frame here\n-- they take it as a media element of type first_frame (see media below), and an\nimg_url body that succeeds on wan2.6-i2v is refused by the provider on\nhappyhorse-1.0-i2v and happyhorse-1.1-i2v -- and the wan2.7/wan3.0 spellings take their\nreference assets in media as well. Image formats: JPEG, JPG, PNG, BMP, WEBP.\nResolution: 360-2000 pixels. File size: max 10MB.\n",
+       "hints": {
+        "encoding": "base64"
+       }
+      },
+      {
+       "name": "negative_prompt",
+       "node_id": "",
+       "input": "input.negative_prompt",
+       "type": "Text",
+       "tooltip": "Reverse prompt words are used to describe content that you do not want to see in the video screen. Past 500 characters a wan model truncates it rather than refusing it. It counts toward the same input budget as prompt."
+      },
+      {
+       "name": "prompt",
+       "node_id": "",
+       "input": "input.prompt",
+       "type": "Text",
+       "tooltip": "Text prompt words. Supports Chinese and English. happywan and happywan-prime take at most\n25,000 characters. Use 'Image 1', 'Video 1', 'Audio 1', etc. to refer to media assets in the\ncorresponding order within the media array, counted per type.\n"
+      },
+      {
+       "name": "template",
+       "node_id": "",
+       "input": "input.template",
+       "type": "String",
+       "tooltip": "Video effect template name. Optional. Currently supported: squish, flying, carousel. When used, prompt parameter is ignored."
+      },
+      {
+       "name": "audio",
+       "node_id": "",
+       "input": "parameters.audio",
+       "type": "Bool",
+       "tooltip": "Whether the output video includes audio. The price is the same with or without audio.",
+       "default": true
+      },
+      {
+       "name": "duration",
+       "node_id": "",
+       "input": "parameters.duration",
+       "type": "Int",
+       "tooltip": "The duration of the generated video, in seconds: -1, or an integer in [2, 45] without\nvideo input. 0 and 1 are not valid. With video input, the input video duration plus the\noutput video duration must not exceed 90 seconds. -1 (the upstream default) enables\nsmart duration mode; when duration is omitted this proxy forwards none, so that\nupstream default applies. Video edit must send -1. Video extend returns only the new\nsegment. Input video seconds and output video seconds bill at their own rates. This\nproxy returns 400 for a duration other than -1 or an integer in [2, 45].\n",
+       "min": -1.0,
+       "max": 45.0,
+       "hints": {
+        "excluded": [
+         0,
+         1
+        ]
+       }
+      },
+      {
+       "name": "output_format",
+       "node_id": "",
+       "input": "parameters.output_format",
+       "type": "Enum",
+       "tooltip": "Container of the output video.",
+       "default": "mp4",
+       "options": [
+        "mp4",
+        "mov"
+       ]
+      },
+      {
+       "name": "ratio",
+       "node_id": "",
+       "input": "parameters.ratio",
+       "type": "Enum",
+       "tooltip": "Aspect ratio of the generated video. adaptive (the default) recommends a suitable\naspect ratio from the input media and the prompt. Video edit and video extend must\nsend adaptive.\n",
+       "options": [
+        "adaptive",
+        "21:9",
+        "16:9",
+        "4:3",
+        "1:1",
+        "3:4",
+        "9:16"
+       ]
+      },
+      {
+       "name": "reference_task_type",
+       "node_id": "",
+       "input": "parameters.reference_task_type",
+       "type": "Enum",
+       "tooltip": "auto (the default) lets the model pick the task from the inputs; text-to-video and\nfirst/last-frame image-to-video must use auto. reference is reference-to-video. edit\nedits the reference_video (ratio must be adaptive and duration -1). extend extends the\nreference_video forward or backward and returns only the new segment (ratio must be\nadaptive).\n",
+       "default": "auto",
+       "options": [
+        "auto",
+        "reference",
+        "edit",
+        "extend"
+       ]
+      },
+      {
+       "name": "return_last_frame",
+       "node_id": "",
+       "input": "parameters.return_last_frame",
+       "type": "Bool",
+       "tooltip": "When true, the finished task also returns output.last_frame_url, a JPEG of the last frame.",
+       "default": false
+      },
+      {
+       "name": "watermark",
+       "node_id": "",
+       "input": "parameters.watermark",
+       "type": "Bool",
+       "tooltip": "Whether to add a watermark logo, the watermark is located in the lower right corner",
+       "default": false
+      }
+     ],
+     "outputs": [
+      {
+       "name": "video",
+       "node_id": "",
+       "kind": "Video"
+      },
+      {
+       "name": "audio",
+       "node_id": "",
+       "kind": "Audio"
+      }
+     ],
+     "hints": {
+      "router": {
+       "model": "wan/happywan",
+       "input_family": "flat",
+       "output_family": "unknown",
+       "skipped_inputs": [
+        "input.media",
+        "input.reference_video_urls"
+       ],
+       "input_schema_authored": true
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "model/wan_happywan/set_duration_5",
+   "feature": "router.model_interface",
+   "schema": "models/wan_happywan.json",
+   "set": {
+    "name": "duration",
+    "value": 5
+   },
+   "expect": {
+    "ok": 5
+   }
+  },
+  {
+   "id": "model/wan_happywan/set_duration_neg1",
+   "feature": "router.model_interface",
+   "schema": "models/wan_happywan.json",
+   "set": {
+    "name": "duration",
+    "value": -1
+   },
+   "expect": {
+    "ok": -1
+   }
+  },
+  {
+   "id": "model/wan_happywan/set_duration_0",
+   "feature": "router.model_interface",
+   "schema": "models/wan_happywan.json",
+   "set": {
+    "name": "duration",
+    "value": 0
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "model/wan_happywan/set_duration_1",
+   "feature": "router.model_interface",
+   "schema": "models/wan_happywan.json",
+   "set": {
+    "name": "duration",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "model/wan_happywan/set_duration_46",
+   "feature": "router.model_interface",
+   "schema": "models/wan_happywan.json",
+   "set": {
+    "name": "duration",
+    "value": 46
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "model/wan_happywan/set_resolution_720P",
+   "feature": "router.model_interface",
+   "schema": "models/wan_happywan.json",
+   "set": {
+    "name": "resolution",
+    "value": "720P"
+   },
+   "expect": {
+    "ok": "720P"
+   }
+  },
+  {
+   "id": "model/wan_happywan/set_resolution_4K",
+   "feature": "router.model_interface",
+   "schema": "models/wan_happywan.json",
+   "set": {
+    "name": "resolution",
+    "value": "4K"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "model/wan_happywan/body",
+   "feature": "router.model_body",
+   "schema": "models/wan_happywan.json",
+   "values": {
+    "prompt": "a corgi on the moon",
+    "resolution": "720P",
+    "duration": 5
+   },
+   "expect": {
+    "body": {
+     "parameters": {
+      "resolution": "720P",
+      "duration": 5
+     },
+     "input": {
+      "prompt": "a corgi on the moon"
+     }
+    },
+    "inputs": {
+     "resolution": "720P",
+     "prompt": "a corgi on the moon",
+     "duration": 5
+    }
+   }
+  }
+ ]
+}

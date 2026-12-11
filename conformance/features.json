@@ -18,6 +18,9 @@
   {"id": "spend.partner_key", "area": "spend", "title": "Send the session's key with jobs that use Partner Nodes", "suite": null, "status": "planned"},
   {"id": "local.discovery", "area": "local", "title": "Find a local ComfyUI and start comfy-api-proxy", "suite": null, "status": "shipped", "platforms": "desktop"},
   {"id": "host.bridge", "area": "host", "title": "Run SDK calls off a host app's main thread and deliver results on it", "suite": null, "status": "shipped", "platforms": "languages without native async"},
-  {"id": "router.model_interface", "area": "router", "title": "A Router model's inputs as an interface, from its schema", "suite": null, "status": "planned"}
+  {"id": "router.model_interface", "area": "router", "title": "A Router model's inputs as an interface, from its published schema, with the schema's ranges, enums, excluded values and patterns enforced", "suite": "model", "status": "shipped"},
+  {"id": "router.model_body", "area": "router", "title": "Build a Router model's native request body from values set by name", "suite": "model", "status": "shipped"},
+  {"id": "router.model_results", "area": "router", "title": "Read a Router model's results by output name across provider response shapes", "suite": null, "status": "shipped"},
+  {"id": "router.partner_node_interface", "area": "router", "title": "A Router model's interface read from its Partner Node (experimental, opt-in)", "suite": null, "status": "experimental", "platforms": "python only until Partner Nodes publish their Router mapping"}
  ]
 }

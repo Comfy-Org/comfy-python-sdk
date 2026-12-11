@@ -28,9 +28,11 @@ the SDK's actual behavior. `features.json` and this README are hand-written.
 | `index.json` | Suite version and the number of cases per suite |
 | `features.json` | Every SDK feature, with the suite that proves it, if any |
 | `workflows/` | The workflow files the cases read, copied verbatim |
+| `models/` | Router model schemas (as `client.models.schema()` returns them) the model cases read |
 | `cases/interface.json` | Workflow file to interface |
 | `cases/bind.json` | Setting values by name, presets, materializing the graph |
 | `cases/provenance.json` | Graph to SHA-256 digest |
+| `cases/model.json` | Router model schema to interface, setting values, request body |
 
 `conformance_version` changes only when a case file's shape changes. New
 cases don't change it.
@@ -67,6 +69,20 @@ Input: `workflow` plus one of:
   upload. `expect` is `{"graph", "inputs"}`: the graph with values written in,
   and the value used for each input. Every seed and file input is fixed in
   `values`, so the result is deterministic.
+
+### model
+
+Input: `schema` (a path under `models/`), plus one of:
+
+- nothing else: `expect` is `{"origin", "manifest"}`, the interface read
+  from the schema (origin `model_schema`). Router details are under
+  `hints.router`; schema rules an interface field can't hold travel as input
+  hints: `excluded` (values a `not: {enum}` rules out), and `choices` with
+  `pattern` (a named choice or a free-form string, from `anyOf`).
+- `set: {"name", "value"}`: as in bind, with those hints enforced.
+- `values`: set them all and build the request body. `expect` is
+  `{"body", "inputs"}`: the native body to send to Router and the value used
+  for each input. Seeds are fixed in `values`.
 
 ### provenance
 

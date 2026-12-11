@@ -24,13 +24,14 @@ from pathlib import Path
 from typing import Any
 
 from comfy_sdk.exceptions import ComfyError
-from comfy_sdk.integrations import BoundWorkflow
+from comfy_sdk.integrations import BoundModel, BoundWorkflow
 from comfy_sdk.integrations.provenance import _json_safe, graph_sha256
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "conformance"
 FIXTURES = ROOT / "tests" / "fixtures" / "interface"
 PILOT = ROOT / "tests" / "fixtures" / "conformance"
+ROUTER = ROOT / "tests" / "fixtures" / "router"
 
 #: Bumped when a case file's shape changes, not when cases are added.
 CONFORMANCE_VERSION = 1
@@ -273,8 +274,19 @@ def _materialize_case(name: str, path: Path) -> dict[str, Any]:
     }
 
 
+def _looks_like_json_scalar(text: str) -> bool:
+    try:
+        return not isinstance(json.loads(text), (str, list, dict))
+    except ValueError:
+        return False
+
+
 def _slug(value: Any) -> str:
     text = json.dumps(value) if not isinstance(value, str) else value or "empty"
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
+        text = "neg" + text[1:]  # keep -1 and 1 apart
+    if isinstance(value, str) and _looks_like_json_scalar(value):
+        text = "str_" + text  # keep "42" and 42 apart
     return "".join(c if c.isalnum() else "_" for c in text)[:32].strip("_") or "value"
 
 
@@ -311,6 +323,79 @@ def _provenance_cases(sources: dict[str, Path]) -> list[dict[str, Any]]:
     return cases
 
 
+# --- model: Router model schemas to interfaces and request bodies ---------------------
+
+# Values each model is probed with. Each is chosen to hit a schema rule: a
+# range, an excluded value, an enum, or a named-choice-or-pattern string.
+_MODEL_PROBES: dict[str, list[tuple[str, Any]]] = {
+    "flux_2_pro": [("width", 1024), ("width", 9999), ("output_format", "gif"), ("seed", 7)],
+    "gemini_nano_banana_pro_3": [
+        ("aspect_ratio", "16:9"), ("aspect_ratio", "7:5"), ("image_size", "2K"),
+        ("image_size", "1536x1024"), ("image_size", "3K"), ("background", "TRANSPARENT"),
+    ],
+    "wan_happywan": [
+        ("duration", 5), ("duration", -1), ("duration", 0), ("duration", 1),
+        ("duration", 46), ("resolution", "720P"), ("resolution", "4K"),
+    ],
+}  # fmt: skip
+# Values that build a deterministic request body (every seed fixed).
+_MODEL_BODIES: dict[str, dict[str, Any]] = {
+    "flux_2_pro": {"prompt": "a heroic corgi", "width": 1024, "height": 768, "seed": 42},
+    "gemini_nano_banana_pro_3": {
+        "prompt": "a heroic corgi", "aspect_ratio": "16:9", "image_size": "2K",
+    },
+    "wan_happywan": {"prompt": "a corgi on the moon", "resolution": "720P", "duration": 5},
+}  # fmt: skip
+
+
+def _model_cases() -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    for path in sorted(ROUTER.glob("*.json")):
+        stem = path.stem
+        ref = f"models/{path.name}"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        interface = BoundModel.from_schema(doc).interface
+        cases.append(
+            {
+                "id": f"model/{stem}/interface",
+                "feature": "router.model_interface",
+                "schema": ref,
+                "expect": {"origin": interface.origin, "manifest": interface.to_manifest()},
+            }
+        )
+        for name, value in _MODEL_PROBES.get(stem, []):
+            model = BoundModel.from_schema(doc)
+
+            def probe(m: BoundModel = model, n: str = name, v: Any = value) -> Any:
+                m.set(n, v)
+                return m.get(n)
+
+            cases.append(
+                {
+                    "id": f"model/{stem}/set_{name}_{_slug(value)}",
+                    "feature": "router.model_interface",
+                    "schema": ref,
+                    "set": {"name": name, "value": value},
+                    "expect": _outcome(probe),
+                }
+            )
+        values = _MODEL_BODIES.get(stem)
+        if values is not None:
+            model = BoundModel.from_schema(doc)
+            model.update(values)
+            body, used = model.body()
+            cases.append(
+                {
+                    "id": f"model/{stem}/body",
+                    "feature": "router.model_body",
+                    "schema": ref,
+                    "values": values,
+                    "expect": {"body": body, "inputs": _json_safe(used)},
+                }
+            )
+    return cases
+
+
 # --- writing ---------------------------------------------------------------------------
 
 
@@ -320,10 +405,13 @@ def build() -> dict[str, str]:
     files: dict[str, str] = {}
     for name, path in sources.items():
         files[f"workflows/{name}"] = path.read_text(encoding="utf-8")
+    for path in sorted(ROUTER.glob("*.json")):
+        files[f"models/{path.name}"] = path.read_text(encoding="utf-8")
     suites = {
         "interface": _interface_cases(sources),
         "bind": _bind_cases(sources),
         "provenance": _provenance_cases(sources),
+        "model": _model_cases(),
     }
     for suite, cases in suites.items():
         files[f"cases/{suite}.json"] = _dump({"suite": suite, "cases": cases})
@@ -338,7 +426,12 @@ def build() -> dict[str, str]:
 
 
 def _committed() -> dict[str, str]:
-    managed = [OUT / "index.json", *(OUT / "cases").glob("*.json"), *(OUT / "workflows").glob("*")]
+    managed = [
+        OUT / "index.json",
+        *(OUT / "cases").glob("*.json"),
+        *(OUT / "workflows").glob("*"),
+        *(OUT / "models").glob("*"),
+    ]
     return {str(p.relative_to(OUT)): p.read_text(encoding="utf-8") for p in managed if p.is_file()}
 
 
@@ -355,7 +448,7 @@ def main() -> int:
         if stale:
             print("Run: python scripts/gen_conformance.py")
         return 1 if stale else 0
-    for sub in ("cases", "workflows"):
+    for sub in ("cases", "workflows", "models"):
         shutil.rmtree(OUT / sub, ignore_errors=True)
     for rel, text in files.items():
         target = OUT / rel

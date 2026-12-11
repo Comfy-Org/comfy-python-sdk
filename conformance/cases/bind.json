@@ -26,7 +26,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_seed_1",
+   "id": "bind/txt2img_api/set_seed_neg1",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -38,7 +38,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_seed_42",
+   "id": "bind/txt2img_api/set_seed_str_42",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -104,7 +104,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_steps_7",
+   "id": "bind/txt2img_api/set_steps_str_7",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -158,7 +158,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_steps_100000",
+   "id": "bind/txt2img_api/set_steps_neg100000",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -220,7 +220,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_cfg_2_5",
+   "id": "bind/txt2img_api/set_cfg_str_2_5",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -286,7 +286,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_denoise_2_5",
+   "id": "bind/txt2img_api/set_denoise_str_2_5",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -366,7 +366,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_width_7",
+   "id": "bind/txt2img_api/set_width_str_7",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -420,7 +420,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_width_100000",
+   "id": "bind/txt2img_api/set_width_neg100000",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -470,7 +470,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_height_7",
+   "id": "bind/txt2img_api/set_height_str_7",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -524,7 +524,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_height_100000",
+   "id": "bind/txt2img_api/set_height_neg100000",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -574,7 +574,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_batch_size_7",
+   "id": "bind/txt2img_api/set_batch_size_str_7",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -628,7 +628,7 @@
    }
   },
   {
-   "id": "bind/txt2img_api/set_batch_size_100000",
+   "id": "bind/txt2img_api/set_batch_size_neg100000",
    "feature": "bind.set_by_name",
    "workflow": "workflows/txt2img_api.json",
    "set": {
@@ -1043,7 +1043,7 @@
    }
   },
   {
-   "id": "bind/wrapper_comfy_interface/set_seed_1",
+   "id": "bind/wrapper_comfy_interface/set_seed_neg1",
    "feature": "bind.set_by_name",
    "workflow": "workflows/wrapper_comfy_interface.json",
    "set": {
@@ -1055,7 +1055,7 @@
    }
   },
   {
-   "id": "bind/wrapper_comfy_interface/set_seed_42",
+   "id": "bind/wrapper_comfy_interface/set_seed_str_42",
    "feature": "bind.set_by_name",
    "workflow": "workflows/wrapper_comfy_interface.json",
    "set": {
@@ -1121,7 +1121,7 @@
    }
   },
   {
-   "id": "bind/wrapper_comfy_interface/set_steps_7",
+   "id": "bind/wrapper_comfy_interface/set_steps_str_7",
    "feature": "bind.set_by_name",
    "workflow": "workflows/wrapper_comfy_interface.json",
    "set": {
@@ -1175,7 +1175,7 @@
    }
   },
   {
-   "id": "bind/wrapper_comfy_interface/set_steps_100000",
+   "id": "bind/wrapper_comfy_interface/set_steps_neg100000",
    "feature": "bind.set_by_name",
    "workflow": "workflows/wrapper_comfy_interface.json",
    "set": {
@@ -2057,7 +2057,7 @@
    }
   },
   {
-   "id": "bind/seamless_texture/set_seed_1",
+   "id": "bind/seamless_texture/set_seed_neg1",
    "feature": "bind.set_by_name",
    "workflow": "workflows/seamless_texture.json",
    "set": {
@@ -2069,7 +2069,7 @@
    }
   },
   {
-   "id": "bind/seamless_texture/set_seed_42",
+   "id": "bind/seamless_texture/set_seed_str_42",
    "feature": "bind.set_by_name",
    "workflow": "workflows/seamless_texture.json",
    "set": {
@@ -2135,7 +2135,7 @@
    }
   },
   {
-   "id": "bind/seamless_texture/set_steps_7",
+   "id": "bind/seamless_texture/set_steps_str_7",
    "feature": "bind.set_by_name",
    "workflow": "workflows/seamless_texture.json",
    "set": {
@@ -2189,7 +2189,7 @@
    }
   },
   {
-   "id": "bind/seamless_texture/set_steps_100000",
+   "id": "bind/seamless_texture/set_steps_neg100000",
    "feature": "bind.set_by_name",
    "workflow": "workflows/seamless_texture.json",
    "set": {

@@ -473,15 +473,16 @@ class Session:
             project_id=self._project(project_id),
         )  # fmt: skip
 
-    def bind_model(self, model: str, *, source: str = "auto") -> BoundModel:
+    def bind_model(self, model: str, *, source: str = "schema") -> BoundModel:
         """Router model ``model``, ready to set by name and run.
 
-        With ``source="auto"``, the interface comes from the model's Partner
-        Node in Cloud's node catalog when the SDK knows one
-        (``origin="partner_node"``), else from the model's published schema
-        (``origin="model_schema"``). ``"partner_node"`` or ``"schema"`` forces
-        one. Read-only requests: the node catalog (once per session) or the
-        schema. Needs a Router session.
+        The interface comes from the model's published schema
+        (``origin="model_schema"``), the same source every Comfy SDK reads.
+        ``source="partner_node"`` reads it instead from the model's Partner
+        Node in Cloud's node catalog, for the few models the SDK has a binding
+        for (experimental); ``"auto"`` tries the Partner Node first and falls
+        back to the schema. Read-only requests: the schema, or the node
+        catalog (once per session). Needs a Router session.
         """
         _refuse_non_router_models(self.backend)
         _check_source(source)
@@ -670,7 +671,7 @@ class AsyncSession:
             project_id=self._project(project_id),
         )  # fmt: skip
 
-    async def bind_model(self, model: str, *, source: str = "auto") -> BoundModel:
+    async def bind_model(self, model: str, *, source: str = "schema") -> BoundModel:
         """Router model ``model``, ready to set by name and run (see :meth:`Session.bind_model`)."""
         _refuse_non_router_models(self.backend)
         _check_source(source)

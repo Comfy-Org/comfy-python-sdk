@@ -40,10 +40,18 @@ def test_committed_suite_is_current() -> None:
 def test_every_case_names_a_known_feature() -> None:
     features = json.loads((ROOT / "conformance" / "features.json").read_text(encoding="utf-8"))
     known = {f["id"] for f in features["features"]}
-    for suite in ("interface", "bind", "provenance"):
+    for suite in ("interface", "bind", "provenance", "model"):
         cases = json.loads((ROOT / "conformance" / "cases" / f"{suite}.json").read_text("utf-8"))
         for case in cases["cases"]:
             assert case["feature"] in known, case["id"]
+
+
+def test_case_ids_are_unique() -> None:
+    seen: set[str] = set()
+    for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
+        for case in json.loads(path.read_text(encoding="utf-8"))["cases"]:
+            assert case["id"] not in seen, f"duplicate case id {case['id']}"
+            seen.add(case["id"])
 
 
 def test_to_manifest_round_trips_every_workflow() -> None:
