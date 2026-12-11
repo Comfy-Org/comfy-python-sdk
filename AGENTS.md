@@ -164,6 +164,14 @@ to ship means adding it there, or it silently will not be packaged.
   `AsyncComfyLow` expose the mapped method. A spec sync therefore needs:
   regenerated models, updated `OPERATION_IDS` / `OPERATION_METHODS` in
   `src/comfy_low/__init__.py`, and a method on each transport.
+- **A behavior change to `comfy_sdk.integrations` is a regenerate step too.**
+  `conformance/` is generated from this SDK by `scripts/gen_conformance.py` and
+  vendored by the other Comfy SDKs, which must pass it.
+  `tests/test_conformance.py` fails until you run
+  `uv run --extra dev python scripts/gen_conformance.py` and commit the result.
+  Never hand-edit `conformance/index.json`, `cases/` or `workflows/`. A new SDK
+  feature also gets an entry in `conformance/features.json`; see
+  `conformance/README.md`.
 - **Every public `def` in `comfy_sdk` must be annotated.** A mypy override sets
   `disallow_untyped_defs = true` for `comfy_sdk.*` only; the rest of the tree
   is looser. Both packages ship `py.typed`.
