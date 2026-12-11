@@ -68,10 +68,59 @@ def test_flat_schema_maps_property_by_property() -> None:
 
 def test_gemini_schema_gets_a_flat_face() -> None:
     interface = WorkflowInterface.from_model_schema(GEMINI)
-    assert [i.name for i in interface.inputs] == ["prompt", "aspect_ratio", "image"]
-    assert interface.input("aspect_ratio").options is not None
+    names = [i.name for i in interface.inputs]
+    assert names == ["prompt", "image", "aspect_ratio", "image_size", "background"]
+    # Read from the schema's imageConfig, with no invented default.
+    aspect = interface.input("aspect_ratio")
+    assert aspect.options is not None and "21:9" in aspect.options and "8:1" in aspect.options
+    assert aspect.default is None
     assert [o.name for o in interface.outputs] == ["image", "text"]
     assert interface.hints["router"]["input_family"] == "gemini"
+
+
+def test_gemini_image_size_is_a_named_size_or_an_exact_size() -> None:
+    model = BoundModel.from_schema(GEMINI)
+    assert model.interface.input("image_size").hints["choices"] == ["1K", "2K", "4K", "8K"]
+    model.set("image_size", "2K")
+    model.set("image_size", "1536x1024")
+    with pytest.raises(InvalidInputValue, match="must match"):
+        model.set("image_size", "3K")
+
+
+def test_gemini_body_sends_only_the_image_config_that_was_set() -> None:
+    model = BoundModel.from_schema(GEMINI)
+    model.set("prompt", "a corgi")
+    assert "imageConfig" not in model.body()[0]["generationConfig"]
+    model.update({"aspect_ratio": "16:9", "image_size": "2K"})
+    config = model.body()[0]["generationConfig"]["imageConfig"]
+    assert config == {"aspectRatio": "16:9", "imageSize": "2K"}
+
+
+def test_all_of_refinements_win_over_the_shared_base() -> None:
+    doc = {
+        "components": {"schemas": {"Base": {"properties": {"size": {"type": "string"}},
+                                            "required": ["a"]}}},
+        "x": {"allOf": [{"$ref": "#/components/schemas/Base"},
+                        {"properties": {"size": {"enum": ["S", "M"]}}, "required": ["b"]}]},
+    }  # fmt: skip
+    from comfy_sdk.integrations.model import _resolve
+
+    merged = _resolve(doc, doc["x"])
+    assert merged["properties"]["size"] == {"type": "string", "enum": ["S", "M"]}
+    assert merged["required"] == ["a", "b"]
+
+
+def test_happywan_duration_excludes_zero_and_one() -> None:
+    happywan = json.loads((ROUTER / "wan_happywan.json").read_text(encoding="utf-8"))
+    model = BoundModel.from_schema(happywan)
+    assert model.interface.input("resolution").hints.get("required") is True
+    for ok in (-1, 2, 45):
+        model.set("duration", ok)
+    for bad in (0, 1):
+        with pytest.raises(InvalidInputValue, match="not allowed"):
+            model.set("duration", bad)
+    with pytest.raises(InvalidInputValue):
+        model.set("duration", 46)
 
 
 def test_same_ux_as_a_workflow() -> None:

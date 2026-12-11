@@ -25,6 +25,7 @@ import hashlib
 import json
 import mimetypes
 import random
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -49,19 +50,6 @@ _MODALITY_KINDS = {
 }
 _MEDIA_WORDS = ("image", "mask", "video", "audio")
 _SEED_MAX = 2**31 - 1
-#: Gemini image models' documented aspect ratios.
-GEMINI_ASPECT_RATIOS = (
-    "1:1",
-    "2:3",
-    "3:2",
-    "3:4",
-    "4:3",
-    "4:5",
-    "5:4",
-    "9:16",
-    "16:9",
-    "21:9",
-)
 
 
 # --- reading the schema document -------------------------------------------------
@@ -79,13 +67,30 @@ def _resolve(doc: Mapping[str, Any], schema: Any) -> dict[str, Any]:
         merged = _resolve(doc, target)
         merged.update({k: v for k, v in schema.items() if k != "$ref"})
         return merged
-    out = {k: v for k, v in schema.items() if k != "allOf"}
-    for part in schema.get("allOf", ()):
-        sub = _resolve(doc, part)
-        props = {**sub.get("properties", {}), **out.get("properties", {})}
-        out = {**sub, **out}
-        if props:
-            out["properties"] = props
+    if "allOf" not in schema:
+        return dict(schema)
+    # Every part applies; a later part refines an earlier one, property by
+    # property (Router adds enums to a shared base schema this way), and the
+    # keywords beside ``allOf`` refine them all.
+    out: dict[str, Any] = {}
+    for part in (*schema["allOf"], {k: v for k, v in schema.items() if k != "allOf"}):
+        out = _merge(doc, out, _resolve(doc, part))
+    return out
+
+
+def _merge(doc: Mapping[str, Any], base: dict[str, Any], more: dict[str, Any]) -> dict[str, Any]:
+    out = {**base, **more}
+    if "properties" in base or "properties" in more:
+        props = dict(base.get("properties", {}))
+        for name, prop in more.get("properties", {}).items():
+            if name in props:
+                props[name] = {**_resolve(doc, props[name]), **_resolve(doc, prop)}
+            else:
+                props[name] = prop
+        out["properties"] = props
+    required = [*base.get("required", ()), *more.get("required", ())]
+    if required:
+        out["required"] = list(dict.fromkeys(required))
     return out
 
 
@@ -147,6 +152,21 @@ def _flat_input(name: str, prop: Mapping[str, Any], required: bool) -> Interface
     description = prop.get("description")
     text = description.lower() if isinstance(description, str) else ""
     hints: dict[str, Any] = {"required": True} if required else {}
+    excluded = prop.get("not", {}).get("enum") if isinstance(prop.get("not"), Mapping) else None
+    if isinstance(excluded, list) and excluded:
+        hints["excluded"] = list(excluded)  # e.g. duration: -1..45 but not 0 or 1
+    variants = prop.get("anyOf") or prop.get("oneOf")
+    if kind in (None, "string") and isinstance(variants, list):
+        # A named choice or a free form, e.g. imageSize: "1K" ... or "1536x1024".
+        strings = [v for v in variants if isinstance(v, Mapping) and v.get("type") == "string"]
+        if strings and len(strings) == len(variants):
+            kind = "string"
+            choices = [c for v in strings for c in v.get("enum", ())]
+            patterns = [v["pattern"] for v in strings if "pattern" in v]
+            if choices:
+                hints["choices"] = choices
+            if patterns:
+                hints["pattern"] = patterns[0]
     enum = prop.get("enum")
     if isinstance(enum, list) and enum and all(isinstance(v, str) for v in enum):
         type_ = "Enum"
@@ -231,18 +251,21 @@ def _flat_inputs(
     return found, skipped
 
 
-def _gemini_inputs() -> list[InterfaceInput]:
-    return [
+def _snake(name: str) -> str:
+    return "".join("_" + c.lower() if c.isupper() else c for c in name).lstrip("_")
+
+
+#: Gemini ``imageConfig`` fields offered as inputs; the rest stay at Router's defaults.
+GEMINI_IMAGE_FIELDS = ("aspectRatio", "imageSize", "background")
+
+
+def _gemini_inputs(
+    doc: Mapping[str, Any], schema: Mapping[str, Any]
+) -> tuple[list[InterfaceInput], list[str]]:
+    """``prompt`` and ``image`` fill ``contents``; the rest come from ``imageConfig``."""
+    inputs = [
         InterfaceInput(
             name="prompt", node_id="", input="contents", type="Text", hints={"required": True}
-        ),
-        InterfaceInput(
-            name="aspect_ratio",
-            node_id="",
-            input="generationConfig.imageConfig.aspectRatio",
-            type="Enum",
-            options=GEMINI_ASPECT_RATIOS,
-            default="1:1",
         ),
         InterfaceInput(
             name="image",
@@ -253,6 +276,17 @@ def _gemini_inputs() -> list[InterfaceInput]:
             hints={"encoding": "base64"},
         ),
     ]
+    config = _resolve(doc, schema.get("properties", {}).get("generationConfig"))
+    image = _resolve(doc, config.get("properties", {}).get("imageConfig"))
+    fields = image.get("properties", {})
+    for name in GEMINI_IMAGE_FIELDS:
+        if name not in fields:
+            continue
+        spec = _flat_input(_snake(name), _resolve(doc, fields[name]), False)
+        if spec is not None:
+            inputs.append(replace(spec, input=f"generationConfig.imageConfig.{name}"))
+    skipped = [f"generationConfig.imageConfig.{n}" for n in fields if n not in GEMINI_IMAGE_FIELDS]
+    return inputs, skipped
 
 
 def _outputs(doc: Mapping[str, Any]) -> list[InterfaceOutput]:
@@ -274,7 +308,7 @@ def interface_from_model_schema(document: Any) -> WorkflowInterface:
     inputs: list[InterfaceInput]
     skipped: list[str]
     if family == "gemini":
-        inputs, skipped = _gemini_inputs(), []
+        inputs, skipped = _gemini_inputs(doc, _request_schema(doc))
     else:
         inputs, skipped = _flat_inputs(doc, _request_schema(doc))
     hints: dict[str, Any] = {
@@ -450,6 +484,24 @@ def _encode_file(value: Any, encoding: str) -> Any:
     return base64.b64encode(Path(text).read_bytes()).decode("ascii")
 
 
+def _check_schema_rules(spec: InterfaceInput, value: Any) -> Any:
+    """The schema rules an interface input can't express: excluded values, patterns."""
+    if value is None:
+        return value
+    excluded = spec.hints.get("excluded")
+    if excluded and value in excluded:
+        shown = ", ".join(repr(v) for v in excluded)
+        raise InvalidInputValue(spec.name, f"{value!r} is not allowed (excluded: {shown})")
+    pattern = spec.hints.get("pattern")
+    choices = spec.hints.get("choices", ())
+    if pattern and isinstance(value, str) and value not in choices:
+        if re.fullmatch(pattern, value) is None:
+            listed = ", ".join(repr(c) for c in choices)
+            also = f" or one of {listed}" if listed else ""
+            raise InvalidInputValue(spec.name, f"{value!r} must match {pattern}{also}")
+    return value
+
+
 class BoundModel:
     """A Router model plus its interface and the values set on it.
 
@@ -480,15 +532,14 @@ class BoundModel:
 
     def set(self, name: str, value: Any) -> None:
         """Set input ``name``. Raises ``UnknownInput`` or ``InvalidInputValue``."""
-        spec = self.interface.input(name)
-        self._values[spec.name] = self.interface.coerce(spec.name, value)
+        self.update({name: value})
 
     def update(self, values: Mapping[str, Any]) -> None:
         """Set several inputs; if any value is invalid, none is set."""
         checked = {}
         for name, value in values.items():
             spec = self.interface.input(name)
-            checked[spec.name] = self.interface.coerce(spec.name, value)
+            checked[spec.name] = _check_schema_rules(spec, self.interface.coerce(spec.name, value))
         self._values.update(checked)
 
     def get(self, name: str) -> Any:
@@ -586,8 +637,13 @@ class BoundModel:
         config: dict[str, Any] = {
             "responseModalities": ["IMAGE"] if "IMAGE" in modalities else ["TEXT"]
         }
-        if used.get("aspect_ratio"):
-            config["imageConfig"] = {"aspectRatio": used["aspect_ratio"]}
+        image_config = {
+            spec.input.rsplit(".", 1)[1]: used[spec.name]
+            for spec in self.interface.inputs
+            if spec.input.startswith("generationConfig.imageConfig.") and spec.name in used
+        }
+        if image_config:
+            config["imageConfig"] = image_config
         return {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
 
     def __repr__(self) -> str:
@@ -718,7 +774,6 @@ class ModelRun:
 
 
 __all__ = [
-    "GEMINI_ASPECT_RATIOS",
     "BoundModel",
     "ModelOutput",
     "ModelRun",

@@ -116,6 +116,57 @@
     ],
     "type": "object"
    },
+   "GeminiGenerateContentRequest": {
+    "example": {
+     "contents": [
+      {
+       "parts": [
+        {
+         "text": "Describe a robot learning to paint, in two sentences."
+        }
+       ],
+       "role": "user"
+      }
+     ]
+    },
+    "properties": {
+     "contents": {
+      "items": {
+       "$ref": "#/components/schemas/GeminiContent"
+      },
+      "type": "array"
+     },
+     "generationConfig": {
+      "$ref": "#/components/schemas/GeminiGenerationConfig"
+     },
+     "safetySettings": {
+      "items": {
+       "$ref": "#/components/schemas/GeminiSafetySetting"
+      },
+      "type": "array"
+     },
+     "systemInstruction": {
+      "$ref": "#/components/schemas/GeminiSystemInstructionContent"
+     },
+     "tools": {
+      "items": {
+       "$ref": "#/components/schemas/GeminiTool"
+      },
+      "type": "array"
+     },
+     "uploadImagesToStorage": {
+      "description": "If true, generated images will be uploaded to cloud storage and returned as signed URLs instead of inline base64 data. The URLs expire after 24 hours.",
+      "type": "boolean"
+     },
+     "videoMetadata": {
+      "$ref": "#/components/schemas/GeminiVideoMetadata"
+     }
+    },
+    "required": [
+     "contents"
+    ],
+    "type": "object"
+   },
    "GeminiGenerateContentResponse": {
     "properties": {
      "candidates": {
@@ -149,40 +200,7 @@
     "description": "Sampling, length and output settings for the generation. Every field is optional: the fields below that declare a `default` apply it when omitted, and the rest fall back to the model's own behaviour.\n",
     "properties": {
      "imageConfig": {
-      "description": "Configuration for image generation",
-      "properties": {
-       "aspectRatio": {
-        "description": "Aspect ratio for generated images",
-        "type": "string"
-       },
-       "background": {
-        "description": "Optional. `TRANSPARENT` asks for a PNG with an alpha channel and a transparent background. Only some image models document this field.",
-        "type": "string"
-       },
-       "imageOutputOptions": {
-        "description": "Optional. The image output format for generated images.",
-        "properties": {
-         "compressionQuality": {
-          "description": "Optional. The compression quality of the output image.",
-          "type": "integer"
-         },
-         "mimeType": {
-          "description": "Optional. The image format that the output should be saved as, on the Vertex AI paths: requests served by Comfy's own credentials, and BYOK requests authenticated with a GCP service account. Accepted values there are `image/png` and `image/jpeg`, matched case-insensitively and normalised to lower case before the request is forwarded; any other value is rejected with a 400 naming this field. Defaults to `image/png` when omitted. A BYOK request authenticated with a Google AI Studio API key is the exception: that upstream has no such property and rejects the whole call if it is present, so the field is dropped from the request rather than honoured or rejected, and the output format is whatever AI Studio chooses. On every path, read the media type back from the response part you are given (`inlineData.mimeType`, or `fileData.mimeType` when `uploadImagesToStorage` is set) rather than assuming the value you sent.",
-          "type": "string"
-         }
-        },
-        "type": "object"
-       },
-       "imageSize": {
-        "description": "Optional. Specifies the size of generated images. Supported values are 1K, 2K, 4K. If not specified, the model will use default value 1K. Some models also accept an exact size written as `WIDTHxHEIGHT` in pixels, for example `1536x1024`, and some default to 2K.",
-        "type": "string"
-       },
-       "task": {
-        "description": "Optional. Asks for an image task instead of a plain generation: `SVG_LAYERING` returns an editable layered SVG in a `toolCall` part (`toolCall.args.svg_code`), and `UPSCALE` upscales the input image. Only some image models document this field.",
-        "type": "string"
-       }
-      },
-      "type": "object"
+      "$ref": "#/components/schemas/GeminiImageConfig"
      },
      "maxOutputTokens": {
       "description": "Maximum number of tokens that can be generated in the response. A token is approximately 4 characters. 100 tokens correspond to roughly 60-80 words.\n",
@@ -309,6 +327,42 @@
       "maximum": 1,
       "minimum": 0,
       "type": "number"
+     }
+    },
+    "type": "object"
+   },
+   "GeminiImageConfig": {
+    "description": "Configuration for image generation",
+    "properties": {
+     "aspectRatio": {
+      "description": "Aspect ratio for generated images",
+      "type": "string"
+     },
+     "background": {
+      "description": "Optional. `TRANSPARENT` asks for a PNG with an alpha channel and a transparent background. Only some image models document this field.",
+      "type": "string"
+     },
+     "imageOutputOptions": {
+      "description": "Optional. The image output format for generated images.",
+      "properties": {
+       "compressionQuality": {
+        "description": "Optional. The compression quality of the output image.",
+        "type": "integer"
+       },
+       "mimeType": {
+        "description": "Optional. The image format that the output should be saved as, on the Vertex AI paths: requests served by Comfy's own credentials, and BYOK requests authenticated with a GCP service account. Accepted values there are `image/png` and `image/jpeg`, matched case-insensitively and normalised to lower case before the request is forwarded; any other value is rejected with a 400 naming this field. Defaults to `image/png` when omitted. A BYOK request authenticated with a Google AI Studio API key is the exception: that upstream has no such property and rejects the whole call if it is present, so the field is dropped from the request rather than honoured or rejected, and the output format is whatever AI Studio chooses. On every path, read the media type back from the response part you are given (`inlineData.mimeType`, or `fileData.mimeType` when `uploadImagesToStorage` is set) rather than assuming the value you sent.",
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "imageSize": {
+      "description": "Optional. Specifies the size of generated images. Supported values are 1K, 2K, 4K. If not specified, the model will use default value 1K. Some models also accept an exact size written as `WIDTHxHEIGHT` in pixels, for example `1536x1024`, and some default to 2K.",
+      "type": "string"
+     },
+     "task": {
+      "description": "Optional. Asks for an image task instead of a plain generation: `SVG_LAYERING` returns an editable layered SVG in a `toolCall` part (`toolCall.args.svg_code`), and `UPSCALE` upscales the input image. Only some image models document this field.",
+      "type": "string"
      }
     },
     "type": "object"
@@ -648,7 +702,7 @@
  "info": {
   "description": "The request body Comfy Router accepts for the model \"vertexai/gemini-nano-banana-pro-3\", and the response body it returns. The INPUT schema is the same schema the server validates a call against before it reaches the provider, so what is published and what is enforced cannot differ. `x-comfy-router-input-modalities` records the media kinds the model is documented to accept; the request schema is shared across sibling models and may admit media kinds this model ignores. The OUTPUT schema describes the provider's native result document exactly as Router returns it: Router does not validate, narrow or re-envelope the response, so the output schema is descriptive rather than enforced, and Comfy owns no output shape of its own.",
   "title": "vertexai/gemini-nano-banana-pro-3",
-  "version": "a99f75032c41"
+  "version": "946796ec67aa"
  },
  "openapi": "3.0.2",
  "paths": {
@@ -659,55 +713,119 @@
      "content": {
       "application/json": {
        "schema": {
+        "allOf": [
+         {
+          "$ref": "#/components/schemas/GeminiGenerateContentRequest"
+         },
+         {
+          "properties": {
+           "generationConfig": {
+            "allOf": [
+             {
+              "$ref": "#/components/schemas/GeminiGenerationConfig"
+             },
+             {
+              "properties": {
+               "imageConfig": {
+                "allOf": [
+                 {
+                  "$ref": "#/components/schemas/GeminiImageConfig"
+                 },
+                 {
+                  "properties": {
+                   "aspectRatio": {
+                    "description": "Optional. Aspect ratio of the generated image. Omit it to let the model choose. It is not needed when `imageSize` is an exact `WIDTHxHEIGHT`, which already fixes the shape.",
+                    "enum": [
+                     "1:1",
+                     "2:3",
+                     "3:2",
+                     "3:4",
+                     "4:3",
+                     "4:5",
+                     "5:4",
+                     "9:16",
+                     "16:9",
+                     "21:9",
+                     "1:4",
+                     "4:1",
+                     "1:8",
+                     "8:1"
+                    ],
+                    "type": "string"
+                   },
+                   "background": {
+                    "description": "Optional. `TRANSPARENT` asks for a PNG with an alpha channel and a transparent background; `OPAQUE` asks for a solid one; `AUTO` lets the model choose.",
+                    "enum": [
+                     "AUTO",
+                     "OPAQUE",
+                     "TRANSPARENT"
+                    ],
+                    "type": "string"
+                   },
+                   "imageSize": {
+                    "anyOf": [
+                     {
+                      "enum": [
+                       "1K",
+                       "2K",
+                       "4K",
+                       "8K"
+                      ],
+                      "type": "string"
+                     },
+                     {
+                      "pattern": "^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$",
+                      "type": "string"
+                     }
+                    ],
+                    "description": "Optional. Size of the generated image: one of the named sizes `1K`, `2K`, `4K` or `8K`, or an exact size written as `WIDTHxHEIGHT` in pixels, for example `1536x1024`. An exact size may be at most 2048x2048 pixels in total area and at most 8:1 in either orientation; Vertex AI enforces those two limits, not this schema."
+                   },
+                   "task": {
+                    "description": "Optional. Asks for an image task instead of a plain generation: `SVG_LAYERING` returns an editable layered SVG in a `toolCall` part (`toolCall.args.svg_code`), and `UPSCALE` upscales the input image.",
+                    "enum": [
+                     "SVG_LAYERING",
+                     "UPSCALE"
+                    ],
+                    "type": "string"
+                   }
+                  },
+                  "type": "object"
+                 }
+                ]
+               }
+              },
+              "type": "object"
+             }
+            ]
+           }
+          },
+          "type": "object"
+         }
+        ],
         "example": {
          "contents": [
           {
            "parts": [
             {
-             "text": "Describe a robot learning to paint, in two sentences."
+             "text": "A lighthouse on a cliff at dusk, watercolor."
             }
            ],
            "role": "user"
           }
-         ]
-        },
-        "properties": {
-         "contents": {
-          "items": {
-           "$ref": "#/components/schemas/GeminiContent"
-          },
-          "type": "array"
-         },
+         ],
          "generationConfig": {
-          "$ref": "#/components/schemas/GeminiGenerationConfig"
-         },
-         "safetySettings": {
-          "items": {
-           "$ref": "#/components/schemas/GeminiSafetySetting"
+          "imageConfig": {
+           "aspectRatio": "16:9",
+           "imageSize": "2K"
           },
-          "type": "array"
-         },
-         "systemInstruction": {
-          "$ref": "#/components/schemas/GeminiSystemInstructionContent"
-         },
-         "tools": {
-          "items": {
-           "$ref": "#/components/schemas/GeminiTool"
-          },
-          "type": "array"
-         },
-         "uploadImagesToStorage": {
-          "description": "If true, generated images will be uploaded to cloud storage and returned as signed URLs instead of inline base64 data. The URLs expire after 24 hours.",
-          "type": "boolean"
-         },
-         "videoMetadata": {
-          "$ref": "#/components/schemas/GeminiVideoMetadata"
+          "responseModalities": [
+           "IMAGE"
+          ]
          }
         },
         "required": [
          "contents"
-        ],
-        "type": "object"
+        ]
        }
       }
      },
