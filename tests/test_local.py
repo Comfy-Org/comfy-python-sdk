@@ -287,3 +287,25 @@ def test_missing_extra_names_the_install_command(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(local_mod.shutil, "which", lambda name: None)
     with pytest.raises(ProxyNotInstalled, match=r"comfy-sdk\[local\]"):
         start_proxy("http://127.0.0.1:8188", _free_port())
+
+
+def test_child_env_carries_the_folder_the_proxy_is_imported_from(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A host that adds a folder to sys.path at run time (as Blender does for
+    # extension wheels): the proxy child must be told about that folder.
+    import importlib
+
+    from comfy_sdk.integrations import local
+
+    package = tmp_path / "comfy_api_proxy"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "comfy_api_proxy", raising=False)
+    importlib.invalidate_caches()
+    monkeypatch.setenv("PYTHONPATH", "/already/set")
+    env = local._child_env()
+    assert env is not None
+    paths = env["PYTHONPATH"].split(os.pathsep)
+    assert paths[0] == str(tmp_path) and paths[-1] == "/already/set"

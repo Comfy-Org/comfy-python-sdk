@@ -261,6 +261,26 @@ def _proxy_command() -> list[str]:
     raise ProxyNotInstalled()
 
 
+def _child_env() -> dict[str, str] | None:
+    """The environment for ``python -m comfy_api_proxy.cli``, or ``None`` to inherit.
+
+    A host app may import packages from folders it adds to ``sys.path`` at run
+    time (Blender's extension wheels, for one). A child interpreter doesn't
+    see those, so put the folders this process imports the proxy and its
+    dependencies from on the child's ``PYTHONPATH``.
+    """
+    spec = importlib.util.find_spec("comfy_api_proxy")
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    site = str(Path(next(iter(spec.submodule_search_locations))).parent)
+    env = dict(os.environ)
+    paths = [site, *(p for p in sys.path if p and p != site)]
+    if env.get("PYTHONPATH"):
+        paths.append(env["PYTHONPATH"])
+    env["PYTHONPATH"] = os.pathsep.join(paths)
+    return env
+
+
 class ProxyProcess:
     """A comfy-api-proxy serving one ComfyUI on loopback.
 
@@ -375,7 +395,11 @@ def start_proxy(
     # stdout carries only the startup banner; stderr is kept to explain a
     # failed start, in an unlinked temp file the OS removes on exit.
     process = subprocess.Popen(
-        argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=log,
+        env=_child_env() if command is None else None,
     )
     proxy = ProxyProcess(url, comfyui_url, process=process, token=token)
 
