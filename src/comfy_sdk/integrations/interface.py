@@ -173,6 +173,27 @@ class WorkflowInterface:
             schema["description"] = self.description
         return schema
 
+    def to_manifest(self) -> dict[str, Any]:
+        """This interface as a ``comfy_interface`` version 1 manifest.
+
+        The inverse of :meth:`from_manifest`: parsing the result gives back an
+        equal interface. A detected interface saved this way can be edited and
+        shipped beside its graph. Only fields that are set are written, in the
+        order the manifest documents them. ``origin`` is not part of a
+        manifest and is left out.
+        """
+        manifest: dict[str, Any] = {"version": 1}
+        for key in ("display_name", "description", "category"):
+            if getattr(self, key) is not None:
+                manifest[key] = getattr(self, key)
+        manifest["inputs"] = [_input_manifest(i) for i in self.inputs]
+        manifest["outputs"] = [_output_manifest(o) for o in self.outputs]
+        if self.presets:
+            manifest["presets"] = [{"name": p.name, "values": dict(p.values)} for p in self.presets]
+        if self.hints:
+            manifest["hints"] = dict(self.hints)
+        return manifest
+
     # -- construction -----------------------------------------------------
 
     @classmethod
@@ -514,6 +535,41 @@ def _parse_input(raw: Any, path: str, graph: Mapping[str, Any] | None) -> Interf
                 f"{path}.default: {exc.reason}", path=f"{path}.default"
             ) from None
     return spec
+
+
+def _input_manifest(spec: InterfaceInput) -> dict[str, Any]:
+    """One input as manifest JSON: required fields, then each optional one that is set."""
+    out: dict[str, Any] = {
+        "name": spec.name,
+        "node_id": spec.node_id,
+        "input": spec.input,
+        "type": spec.type,
+    }
+    optional = (
+        ("label", spec.label),
+        ("tooltip", spec.tooltip),
+        ("default", spec.default),
+        ("options", list(spec.options) if spec.options is not None else None),
+        ("min", spec.min),
+        ("max", spec.max),
+        ("step", spec.step),
+        ("prefer", list(spec.prefer) if spec.prefer else None),
+        ("family", spec.family),
+        ("download", dict(spec.download) if spec.download is not None else None),
+        ("source", spec.source if spec.source != "user" else None),
+        ("hints", dict(spec.hints) if spec.hints else None),
+    )
+    out.update((key, value) for key, value in optional if value is not None)
+    return out
+
+
+def _output_manifest(spec: InterfaceOutput) -> dict[str, Any]:
+    out: dict[str, Any] = {"name": spec.name, "node_id": spec.node_id, "kind": spec.kind}
+    if spec.role is not None:
+        out["role"] = spec.role
+    if spec.hints:
+        out["hints"] = dict(spec.hints)
+    return out
 
 
 def _parse_output(raw: Any, path: str) -> InterfaceOutput:

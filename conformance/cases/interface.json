@@ -1,0 +1,1563 @@
+{
+ "suite": "interface",
+ "cases": [
+  {
+   "id": "interface/txt2img_api",
+   "feature": "interface.detect",
+   "workflow": "workflows/txt2img_api.json",
+   "expect": {
+    "origin": "detected",
+    "manifest": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "seed",
+       "node_id": "3",
+       "input": "seed",
+       "type": "Seed",
+       "default": 156680208700286
+      },
+      {
+       "name": "steps",
+       "node_id": "3",
+       "input": "steps",
+       "type": "Int",
+       "default": 20
+      },
+      {
+       "name": "cfg",
+       "node_id": "3",
+       "input": "cfg",
+       "type": "Float",
+       "default": 8.0
+      },
+      {
+       "name": "denoise",
+       "node_id": "3",
+       "input": "denoise",
+       "type": "Float",
+       "default": 1.0
+      },
+      {
+       "name": "ckpt_name",
+       "node_id": "4",
+       "input": "ckpt_name",
+       "type": "Model",
+       "default": "sd_xl_base_1.0.safetensors"
+      },
+      {
+       "name": "width",
+       "node_id": "5",
+       "input": "width",
+       "type": "Int",
+       "default": 1024
+      },
+      {
+       "name": "height",
+       "node_id": "5",
+       "input": "height",
+       "type": "Int",
+       "default": 1024
+      },
+      {
+       "name": "batch_size",
+       "node_id": "5",
+       "input": "batch_size",
+       "type": "Int",
+       "default": 1
+      },
+      {
+       "name": "prompt",
+       "node_id": "6",
+       "input": "text",
+       "type": "Text",
+       "default": "mossy cobblestone, top-down"
+      },
+      {
+       "name": "negative_prompt",
+       "node_id": "7",
+       "input": "text",
+       "type": "Text",
+       "default": "blurry, text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "albedo",
+       "node_id": "9",
+       "kind": "Image"
+      },
+      {
+       "name": "image",
+       "node_id": "10",
+       "kind": "Image"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/wrapper_comfy_interface",
+   "feature": "interface.manifest",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "expect": {
+    "origin": "comfy_interface",
+    "manifest": {
+     "version": 1,
+     "display_name": "Seamless texture",
+     "category": "texture",
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "6",
+       "input": "text",
+       "type": "Text",
+       "label": "Prompt",
+       "default": "mossy cobblestone, top-down"
+      },
+      {
+       "name": "seed",
+       "node_id": "3",
+       "input": "seed",
+       "type": "Seed",
+       "default": -1
+      },
+      {
+       "name": "steps",
+       "node_id": "3",
+       "input": "steps",
+       "type": "Int",
+       "default": 20,
+       "min": 1.0,
+       "max": 50.0
+      },
+      {
+       "name": "sampler",
+       "node_id": "3",
+       "input": "sampler_name",
+       "type": "Enum",
+       "default": "euler",
+       "options": [
+        "euler",
+        "dpmpp_2m"
+       ]
+      },
+      {
+       "name": "checkpoint",
+       "node_id": "4",
+       "input": "ckpt_name",
+       "type": "Model",
+       "default": "sd_xl_base_1.0.safetensors",
+       "prefer": [
+        "sd_xl_base_1.0.safetensors"
+       ],
+       "family": "sdxl-checkpoint"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "albedo",
+       "node_id": "9",
+       "kind": "Image",
+       "role": "base_color",
+       "hints": {
+        "blender": {
+         "colorspace": "sRGB"
+        }
+       }
+      }
+     ],
+     "presets": [
+      {
+       "name": "Draft",
+       "values": {
+        "steps": 8,
+        "sampler": "euler"
+       }
+      },
+      {
+       "name": "Final",
+       "values": {
+        "steps": 30,
+        "sampler": "dpmpp_2m"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/3d_hunyuan3d-v2.1",
+   "feature": "interface.detect",
+   "workflow": "workflows/3d_hunyuan3d-v2.1.json",
+   "expect": {
+    "origin": "detected",
+    "manifest": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "image",
+       "node_id": "2",
+       "input": "image",
+       "type": "File",
+       "default": "3d_hunyuan3d-v2.1_input_image.png"
+      },
+      {
+       "name": "ckpt_name",
+       "node_id": "19:1",
+       "input": "ckpt_name",
+       "type": "Model",
+       "default": "hunyuan_3d_v2.1.safetensors"
+      },
+      {
+       "name": "batch_size",
+       "node_id": "19:4",
+       "input": "batch_size",
+       "type": "Int",
+       "default": 1
+      },
+      {
+       "name": "seed",
+       "node_id": "19:7",
+       "input": "seed",
+       "type": "Seed",
+       "default": 952805179515179
+      },
+      {
+       "name": "steps",
+       "node_id": "19:7",
+       "input": "steps",
+       "type": "Int",
+       "default": 30
+      },
+      {
+       "name": "cfg",
+       "node_id": "19:7",
+       "input": "cfg",
+       "type": "Float",
+       "default": 5.0
+      },
+      {
+       "name": "denoise",
+       "node_id": "19:7",
+       "input": "denoise",
+       "type": "Float",
+       "default": 1.0
+      }
+     ],
+     "outputs": [
+      {
+       "name": "mesh",
+       "node_id": "10",
+       "kind": "Mesh"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/api_bfl_flux3_image_edit",
+   "feature": "interface.detect",
+   "workflow": "workflows/api_bfl_flux3_image_edit.json",
+   "expect": {
+    "origin": "detected",
+    "manifest": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "3",
+       "input": "prompt",
+       "type": "Text",
+       "default": "remove the character's glasses"
+      },
+      {
+       "name": "seed",
+       "node_id": "3",
+       "input": "seed",
+       "type": "Seed",
+       "default": 602733134
+      },
+      {
+       "name": "image",
+       "node_id": "4",
+       "input": "image",
+       "type": "File",
+       "default": "fashion_model_green_pilot_coat.png"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "2",
+       "kind": "Image"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/audio_ace_step1_5_xl_base",
+   "feature": "interface.detect",
+   "workflow": "workflows/audio_ace_step1_5_xl_base.json",
+   "expect": {
+    "origin": "detected",
+    "manifest": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "steps",
+       "node_id": "3",
+       "input": "steps",
+       "type": "Int",
+       "default": 50
+      },
+      {
+       "name": "cfg",
+       "node_id": "3",
+       "input": "cfg",
+       "type": "Float",
+       "default": 6.0
+      },
+      {
+       "name": "denoise",
+       "node_id": "3",
+       "input": "denoise",
+       "type": "Float",
+       "default": 1.0
+      },
+      {
+       "name": "tags",
+       "node_id": "94",
+       "input": "tags",
+       "type": "Text",
+       "default": "A quiet, meditative ambient electronic track at 72 BPM in 4/4 time. The piece opens with slowly evolving pad textures layered with gentle granular synthesis and the faint crackle of vinyl, creating a warm, intimate atmosphere. A breathy female vocal enters softly, singing sparse, whispered phrases with long reverb tails that dissolve into the surrounding soundscape. A delicate fingerpicked acoustic guitar weaves between the pads, its notes ringing out with natural decay. A subtle sub-bass pulse anchors the track without intruding, and a sparse, brushed drum pattern rests far back in the mix. The arrangement barely moves — it breathes and shifts slowly like clouds, building to a gentle swell of layered vocals and pads in the final section before fading to near-silence. The production is hushed and intimate, leaving generous space between every element.\n"
+      },
+      {
+       "name": "lyrics",
+       "node_id": "94",
+       "input": "lyrics",
+       "type": "Text",
+       "default": "\n[Intro - Granular pad texture, vinyl crackle, guitar fades in]\n\n[Verse 1 - Whispered female vocal over sparse guitar]\nStill water holds the sky\nI keep forgetting how to rest\nEvery thought drifts out like smoke\nNothing here needs to be fixed\n\n[Interlude - Pads evolve, guitar continues, sub-bass enters softly]\n\n[Verse 2 - Vocal slightly warmer, longer phrases]\nThe window frames the afternoon\nA rectangle of yellow light\nI've been sitting in this chair\nLong enough to feel alright\n\n[Chorus - Layered vocal harmonies swell gently over full pads]\nLet it go quiet\nLet it go slow\nNothing is lost\nJust below\n\n[Instrumental Section - Guitar and pads breathe, no vocal]\n\n[Final Verse - Vocal returns, softest delivery]\nSomewhere between awake and sleep\nThe mind forgets to keep its score\nI don't need to understand\nWhat the silence is here for\n\n[Outro - Layers dissolve one by one, guitar last, fades to silence]"
+      },
+      {
+       "name": "duration",
+       "node_id": "94",
+       "input": "duration",
+       "type": "Float",
+       "default": 120.0
+      },
+      {
+       "name": "seconds",
+       "node_id": "98",
+       "input": "seconds",
+       "type": "Float",
+       "default": 120.0
+      },
+      {
+       "name": "batch_size",
+       "node_id": "98",
+       "input": "batch_size",
+       "type": "Int",
+       "default": 1
+      },
+      {
+       "name": "unet_name",
+       "node_id": "104",
+       "input": "unet_name",
+       "type": "Model",
+       "default": "acestep_v1.5_xl_base_bf16.safetensors"
+      },
+      {
+       "name": "vae_name",
+       "node_id": "106",
+       "input": "vae_name",
+       "type": "Model",
+       "default": "ace_1.5_vae.safetensors"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "audio",
+       "node_id": "111",
+       "kind": "Audio"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/image_flux2_klein_image_edit_9b_distilled",
+   "feature": "interface.detect",
+   "workflow": "workflows/image_flux2_klein_image_edit_9b_distilled.json",
+   "expect": {
+    "origin": "detected",
+    "manifest": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "steps",
+       "node_id": "75:62",
+       "input": "steps",
+       "type": "Int",
+       "default": 4
+      },
+      {
+       "name": "cfg",
+       "node_id": "75:63",
+       "input": "cfg",
+       "type": "Float",
+       "default": 1.0
+      },
+      {
+       "name": "batch_size",
+       "node_id": "75:66",
+       "input": "batch_size",
+       "type": "Int",
+       "default": 1
+      },
+      {
+       "name": "unet_name",
+       "node_id": "75:70",
+       "input": "unet_name",
+       "type": "Model",
+       "default": "flux-2-klein-9b-fp8.safetensors"
+      },
+      {
+       "name": "vae_name",
+       "node_id": "75:72",
+       "input": "vae_name",
+       "type": "Model",
+       "default": "full_encoder_small_decoder.safetensors"
+      },
+      {
+       "name": "seed",
+       "node_id": "75:73",
+       "input": "noise_seed",
+       "type": "Seed",
+       "default": 26416064315367
+      },
+      {
+       "name": "prompt",
+       "node_id": "75:74",
+       "input": "text",
+       "type": "Text",
+       "default": "Replace the background with a quiet coastal cliff at overcast sunset. Remove all buildings and streets. Add wind-shaped grass and a distant ocean horizon. Keep the subject’s pose and framing unchanged."
+      },
+      {
+       "name": "image",
+       "node_id": "76",
+       "input": "image",
+       "type": "File",
+       "default": "bold_outfit_woman.jpeg"
+      },
+      {
+       "name": "image_2",
+       "node_id": "121",
+       "input": "image",
+       "type": "File",
+       "default": "handbag_white.png"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/image_flux2_text_to_image_9b",
+   "feature": "interface.detect",
+   "workflow": "workflows/image_flux2_text_to_image_9b.json",
+   "expect": {
+    "origin": "detected",
+    "manifest": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "steps",
+       "node_id": "75:62",
+       "input": "steps",
+       "type": "Int",
+       "default": 20
+      },
+      {
+       "name": "cfg",
+       "node_id": "75:63",
+       "input": "cfg",
+       "type": "Float",
+       "default": 5.0
+      },
+      {
+       "name": "batch_size",
+       "node_id": "75:66",
+       "input": "batch_size",
+       "type": "Int",
+       "default": 1
+      },
+      {
+       "name": "negative_prompt",
+       "node_id": "75:67",
+       "input": "text",
+       "type": "Text",
+       "default": ""
+      },
+      {
+       "name": "unet_name",
+       "node_id": "75:70",
+       "input": "unet_name",
+       "type": "Model",
+       "default": "flux-2-klein-base-9b-fp8.safetensors"
+      },
+      {
+       "name": "vae_name",
+       "node_id": "75:72",
+       "input": "vae_name",
+       "type": "Model",
+       "default": "full_encoder_small_decoder.safetensors"
+      },
+      {
+       "name": "seed",
+       "node_id": "75:73",
+       "input": "noise_seed",
+       "type": "Seed",
+       "default": 145965955694731
+      },
+      {
+       "name": "prompt",
+       "node_id": "75:74",
+       "input": "text",
+       "type": "Text",
+       "default": "A vintage motorcycle parked in front of a retro diner at sunset, warm orange and pink sky, neon signs glowing, 80s vintage photo style, film grain, warm color cast"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/image_minimax_h3_t2i",
+   "feature": "interface.detect",
+   "workflow": "workflows/image_minimax_h3_t2i.json",
+   "expect": {
+    "origin": "detected",
+    "manifest": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "unet_name",
+       "node_id": "58:6",
+       "input": "unet_name",
+       "type": "Model",
+       "default": "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+      },
+      {
+       "name": "steps",
+       "node_id": "58:9",
+       "input": "steps",
+       "type": "Int",
+       "default": 30
+      },
+      {
+       "name": "denoise",
+       "node_id": "58:9",
+       "input": "denoise",
+       "type": "Float",
+       "default": 1.0
+      },
+      {
+       "name": "vae_name",
+       "node_id": "58:11",
+       "input": "vae_name",
+       "type": "Model",
+       "default": "minimax_h3_video_vae_fp16.safetensors"
+      },
+      {
+       "name": "prompt",
+       "node_id": "58:12",
+       "input": "text",
+       "type": "Text",
+       "default": "Epic sci-fi concept art, extreme low-angle wide shot of a colossal spacecraft hovering above a sandstorm-ravaged desert. The open hangar glows furnace-orange through dense blowing dust and volumetric light shafts. A long boarding ramp descends to the dunes; a lone human climbs it, wind-whipped sand swirling around their ankles, tiny against the massive hull. Low amber sun behind the craft casts a hard silhouette and long god-rays across ochre and rust dunes. Distant convoy lights glimmer on the horizon. Monumental scale, cinematic digital illustration, ultra-detailed metal plating and dust particles, desert palette of ochre, rust, and ember orange, dramatic rim light, sharp focus, no text, no watermark."
+      },
+      {
+       "name": "seed",
+       "node_id": "58:15",
+       "input": "noise_seed",
+       "type": "Seed",
+       "default": 697447143149280
+      },
+      {
+       "name": "turbo_lora_8_step_bypass_for_base_30_steps_lora_name",
+       "node_id": "58:41",
+       "input": "lora_name",
+       "type": "Model",
+       "label": "Turbo LoRA (8 step) - bypass for base 30 steps · lora_name",
+       "default": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
+      },
+      {
+       "name": "batch_size",
+       "node_id": "58:46",
+       "input": "batch_size",
+       "type": "Int",
+       "default": 1
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "48",
+       "kind": "Image"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/image_moss_image_t2i",
+   "feature": "interface.detect",
+   "workflow": "workflows/image_moss_image_t2i.json",
+   "expect": {
+    "origin": "detected",
+    "manifest": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "unet_name",
+       "node_id": "18:1",
+       "input": "unet_name",
+       "type": "Model",
+       "default": "moss_image_sft_int8_convrot.safetensors"
+      },
+      {
+       "name": "vae_name",
+       "node_id": "18:3",
+       "input": "vae_name",
+       "type": "Model",
+       "default": "flux2-vae_small.safetensors"
+      },
+      {
+       "name": "negative_prompt",
+       "node_id": "18:5",
+       "input": "text",
+       "type": "Text",
+       "label": "Negative Prompt (empty = reference default) · text",
+       "default": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact"
+      },
+      {
+       "name": "batch_size",
+       "node_id": "18:6",
+       "input": "batch_size",
+       "type": "Int",
+       "default": 1
+      },
+      {
+       "name": "seed",
+       "node_id": "18:7",
+       "input": "seed",
+       "type": "Seed",
+       "default": 571710880652220
+      },
+      {
+       "name": "steps",
+       "node_id": "18:7",
+       "input": "steps",
+       "type": "Int",
+       "default": 25
+      },
+      {
+       "name": "cfg",
+       "node_id": "18:7",
+       "input": "cfg",
+       "type": "Float",
+       "default": 2.5
+      },
+      {
+       "name": "denoise",
+       "node_id": "18:7",
+       "input": "denoise",
+       "type": "Float",
+       "default": 1.0
+      },
+      {
+       "name": "prompt",
+       "node_id": "27",
+       "input": "prompt",
+       "type": "Text",
+       "default": "Dark fantasy editorial poster in a lush overgrown ruin: a knight in moss-covered plate armour in a heroic kneeling pose, torso upright and head lifted, one hand gripping a massive greatsword planted point-down beside him, the other forearm on his raised knee, a dense bouquet of daisies and pink roses growing out of the open helmet instead of a face, ivy and crumbling columns behind, petals drifting in the air, soft volumetric light from above, deep green and moss palette with muted cream type."
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/remove_background_birefnet",
+   "feature": "interface.manifest",
+   "workflow": "workflows/remove_background_birefnet.json",
+   "expect": {
+    "origin": "comfy_interface",
+    "manifest": {
+     "version": 1,
+     "display_name": "Remove Background (BiRefNet)",
+     "description": "Cuts the subject out of an image and returns it with a transparent background. Converted from ComfyUI's Remove Background (BiRefNet) blueprint, which backs Comfy Desktop's Remove Background app.",
+     "category": "image",
+     "inputs": [
+      {
+       "name": "image",
+       "node_id": "1",
+       "input": "image",
+       "type": "File",
+       "label": "Image",
+       "default": "input.png"
+      },
+      {
+       "name": "model",
+       "node_id": "2",
+       "input": "bg_removal_name",
+       "type": "Model",
+       "default": "birefnet.safetensors",
+       "family": "background-removal"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "cutout",
+       "node_id": "6",
+       "kind": "Image",
+       "role": "cutout",
+       "hints": {
+        "blender": {
+         "alpha": true
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/restyle_scene_nb3",
+   "feature": "interface.manifest",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "expect": {
+    "origin": "comfy_interface",
+    "manifest": {
+     "version": 1,
+     "display_name": "Restyle scene (Nano Banana 3)",
+     "description": "Restyles the active camera's render with Nano Banana 3. Uses Comfy Credits on Local and Cloud.",
+     "category": "image",
+     "inputs": [
+      {
+       "name": "scene",
+       "node_id": "10",
+       "input": "image",
+       "type": "File",
+       "label": "Scene render",
+       "default": "scene.png"
+      },
+      {
+       "name": "prompt",
+       "node_id": "11",
+       "input": "prompt",
+       "type": "Text",
+       "label": "Prompt",
+       "default": "Restyle this 3D scene as a hand-painted watercolor illustration. Keep the composition, camera and every object in place."
+      },
+      {
+       "name": "resolution",
+       "node_id": "11",
+       "input": "resolution",
+       "type": "Enum",
+       "default": "1K",
+       "options": [
+        "1K",
+        "2K",
+        "4K"
+       ]
+      },
+      {
+       "name": "aspect_ratio",
+       "node_id": "11",
+       "input": "resolution.aspect_ratio",
+       "type": "Enum",
+       "default": "auto",
+       "options": [
+        "auto",
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "9:16",
+        "16:9",
+        "21:9",
+        "1:4",
+        "4:1",
+        "1:8",
+        "8:1"
+       ]
+      },
+      {
+       "name": "thinking",
+       "node_id": "11",
+       "input": "thinking_level",
+       "type": "Enum",
+       "default": "MEDIUM",
+       "options": [
+        "MINIMAL",
+        "MEDIUM",
+        "HIGH"
+       ]
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "12",
+       "kind": "Image",
+       "role": "render"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/seamless_texture",
+   "feature": "interface.manifest",
+   "workflow": "workflows/seamless_texture.json",
+   "expect": {
+    "origin": "comfy_interface",
+    "manifest": {
+     "version": 1,
+     "display_name": "Seamless texture",
+     "description": "A square texture from a text prompt, for a material's base color. SD1.5 at 512x512.",
+     "category": "texture",
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "6",
+       "input": "text",
+       "type": "Text",
+       "label": "Prompt",
+       "default": "seamless tileable texture of mossy cobblestone, top-down, flat even lighting, highly detailed"
+      },
+      {
+       "name": "negative",
+       "node_id": "7",
+       "input": "text",
+       "type": "Text",
+       "label": "Negative prompt",
+       "default": "perspective, shadows, seams, borders, text, watermark, blurry"
+      },
+      {
+       "name": "seed",
+       "node_id": "3",
+       "input": "seed",
+       "type": "Seed",
+       "default": -1
+      },
+      {
+       "name": "steps",
+       "node_id": "3",
+       "input": "steps",
+       "type": "Int",
+       "default": 20,
+       "min": 1.0,
+       "max": 50.0
+      }
+     ],
+     "outputs": [
+      {
+       "name": "albedo",
+       "node_id": "9",
+       "kind": "Image",
+       "role": "base_color",
+       "hints": {
+        "blender": {
+         "colorspace": "sRGB"
+        }
+       }
+      }
+     ],
+     "presets": [
+      {
+       "name": "Draft",
+       "values": {
+        "steps": 8
+       }
+      },
+      {
+       "name": "Final",
+       "values": {
+        "steps": 30
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_version_missing",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "version"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_version_zero",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 0,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "version"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_version_bool",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": true,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "version"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_input_type_unknown",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Colour"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "inputs[0].type"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_input_name_missing",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 1,
+     "inputs": [
+      {
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "inputs[0].name"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_input_enum_without_options",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Enum"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "inputs[0].options"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_input_default_out_of_range",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "steps",
+       "node_id": "1",
+       "input": "steps",
+       "type": "Int",
+       "min": 1,
+       "max": 10,
+       "default": 50
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "inputs[0].default"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_input_name_twice",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      },
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "inputs"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_inputs_not_a_list",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 1,
+     "inputs": {
+      "prompt": {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     },
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": ".inputs"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_output_kind_unknown",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Picture"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "outputs[0].kind"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_output_name_twice",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 1,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      },
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_interface",
+     "path": "outputs"
+    }
+   }
+  },
+  {
+   "id": "interface/manifest_later_version_extra_fields",
+   "feature": "interface.manifest",
+   "document": {
+    "comfy_interface": {
+     "version": 2,
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "1",
+       "input": "text",
+       "type": "Text"
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ],
+     "future_field": {
+      "x": 1
+     }
+    },
+    "prompt": {
+     "1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a cat",
+       "clip": [
+        "2",
+        1
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    }
+   },
+   "expect": {
+    "ok": {
+     "origin": "comfy_interface",
+     "manifest": {
+      "version": 1,
+      "inputs": [
+       {
+        "name": "prompt",
+        "node_id": "1",
+        "input": "text",
+        "type": "Text",
+        "default": "a cat"
+       }
+      ],
+      "outputs": [
+       {
+        "name": "image",
+        "node_id": "9",
+        "kind": "Image"
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

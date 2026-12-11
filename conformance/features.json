@@ -1,0 +1,24 @@
+{
+ "about": "Every feature of the Comfy SDKs, as the Python SDK (the reference) defines it. Each SDK keeps its own conformance/coverage.json saying, for every id here, whether it is implemented, planned, or not applicable and why. A feature with a suite is proven by passing that suite's cases tagged with its id.",
+ "features": [
+  {"id": "interface.manifest", "area": "interface", "title": "Read a comfy_interface manifest (version 1)", "suite": "interface", "status": "shipped"},
+  {"id": "interface.comfy_unreal", "area": "interface", "title": "Read a comfy_unreal manifest, converted", "suite": "interface", "status": "shipped"},
+  {"id": "interface.linear_data", "area": "interface", "title": "Read App Mode's linearData", "suite": "interface", "status": "shipped"},
+  {"id": "interface.detect", "area": "interface", "title": "Detect an interface from a bare API graph", "suite": "interface", "status": "shipped"},
+  {"id": "interface.to_manifest", "area": "interface", "title": "Write an interface back out as a comfy_interface manifest", "suite": "interface", "status": "shipped"},
+  {"id": "bind.set_by_name", "area": "bind", "title": "Set input values by name, checked against type, options and range", "suite": "bind", "status": "shipped"},
+  {"id": "bind.presets", "area": "bind", "title": "Apply a named preset", "suite": "bind", "status": "shipped"},
+  {"id": "bind.materialize", "area": "bind", "title": "Write values into a fresh copy of the graph", "suite": "bind", "status": "shipped"},
+  {"id": "provenance.graph_sha256", "area": "provenance", "title": "SHA-256 of a graph's canonical JSON", "suite": "provenance", "status": "shipped"},
+  {"id": "provenance.record", "area": "provenance", "title": "A versioned record of what produced a result", "suite": null, "status": "shipped"},
+  {"id": "results.by_name", "area": "results", "title": "Read a job's results by output name", "suite": null, "status": "shipped"},
+  {"id": "backends.profiles", "area": "backends", "title": "Named backend profiles: Local, Cloud, deployment, Router", "suite": null, "status": "shipped"},
+  {"id": "backends.projects", "area": "backends", "title": "Place a backend's jobs and uploads in a project", "suite": null, "status": "shipped"},
+  {"id": "preflight.checks", "area": "preflight", "title": "Check reachability, the key, missing nodes and input problems before a run", "suite": null, "status": "shipped"},
+  {"id": "spend.guard", "area": "spend", "title": "Refuse a run that spends credits unless allowed", "suite": null, "status": "shipped"},
+  {"id": "spend.partner_key", "area": "spend", "title": "Send the session's key with jobs that use Partner Nodes", "suite": null, "status": "planned"},
+  {"id": "local.discovery", "area": "local", "title": "Find a local ComfyUI and start comfy-api-proxy", "suite": null, "status": "shipped", "platforms": "desktop"},
+  {"id": "host.bridge", "area": "host", "title": "Run SDK calls off a host app's main thread and deliver results on it", "suite": null, "status": "shipped", "platforms": "languages without native async"},
+  {"id": "router.model_interface", "area": "router", "title": "A Router model's inputs as an interface, from its schema", "suite": null, "status": "planned"}
+ ]
+}

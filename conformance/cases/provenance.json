@@ -1,0 +1,173 @@
+{
+ "suite": "provenance",
+ "cases": [
+  {
+   "id": "provenance/txt2img_api",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/txt2img_api.json",
+   "expect": {
+    "sha256": "0971937df7a1bbb9acba356318c1a8a8bbe872b89780290ec840ca989d839c6f"
+   }
+  },
+  {
+   "id": "provenance/wrapper_comfy_interface",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/wrapper_comfy_interface.json",
+   "expect": {
+    "sha256": "0971937df7a1bbb9acba356318c1a8a8bbe872b89780290ec840ca989d839c6f"
+   }
+  },
+  {
+   "id": "provenance/3d_hunyuan3d-v2.1",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/3d_hunyuan3d-v2.1.json",
+   "expect": {
+    "sha256": "cdd20cbb1e451ebc2a63f8fca37186894f0d874cba91a87be691e22d92ccbb79"
+   }
+  },
+  {
+   "id": "provenance/api_bfl_flux3_image_edit",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/api_bfl_flux3_image_edit.json",
+   "expect": {
+    "sha256": "8d976eda3bcc2f4282cc42677a3d4b7f47c458cce4b18b7e3102768461f1009e"
+   }
+  },
+  {
+   "id": "provenance/audio_ace_step1_5_xl_base",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/audio_ace_step1_5_xl_base.json",
+   "expect": {
+    "sha256": "2e236d67ab8d70698b39959932b7a22a22c87ff5f4046eaa977b02d548770067"
+   }
+  },
+  {
+   "id": "provenance/image_flux2_klein_image_edit_9b_distilled",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/image_flux2_klein_image_edit_9b_distilled.json",
+   "expect": {
+    "sha256": "19e0a5ffba735b9e30540f728d7fee7ccfa406ff0176c3b94e57c892307a2314"
+   }
+  },
+  {
+   "id": "provenance/image_flux2_text_to_image_9b",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/image_flux2_text_to_image_9b.json",
+   "expect": {
+    "sha256": "8920b89030665b4428c745d4a846a0b0e49891f685d7d6bfb0510ccf5d61f3f5"
+   }
+  },
+  {
+   "id": "provenance/image_minimax_h3_t2i",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/image_minimax_h3_t2i.json",
+   "expect": {
+    "sha256": "916f82eba5a3986338ef2d373bf5f8b1fa60987a1f7ddd465fc3ac5664ca6502"
+   }
+  },
+  {
+   "id": "provenance/image_moss_image_t2i",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/image_moss_image_t2i.json",
+   "expect": {
+    "sha256": "34ec1c7a30c647cf033002f2856e7527e18d1b9550bd23376663f1fad4797c1c"
+   }
+  },
+  {
+   "id": "provenance/remove_background_birefnet",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/remove_background_birefnet.json",
+   "expect": {
+    "sha256": "75087b46a20ff0bebf1601c572009faf7bf01ab400d21c1f2862b96850bfe05d"
+   }
+  },
+  {
+   "id": "provenance/restyle_scene_nb3",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/restyle_scene_nb3.json",
+   "expect": {
+    "sha256": "d4c2762e24ab177c6e4b053c408eb675307ceeeb9c088f65aa609b92f9bf699c"
+   }
+  },
+  {
+   "id": "provenance/seamless_texture",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/seamless_texture.json",
+   "expect": {
+    "sha256": "0059e017aa5832e74d7441ec33f95f543f4f94e38f5d8682d047a461f54795b4"
+   }
+  },
+  {
+   "id": "provenance/edge_numbers",
+   "feature": "provenance.graph_sha256",
+   "graph": {
+    "1": {
+     "class_type": "X",
+     "inputs": {
+      "int": 7,
+      "float_whole": 8.0,
+      "float": 0.1,
+      "tiny": 1e-07,
+      "huge": 1e+21,
+      "negative": -2.5,
+      "big_int": 9223372036854775807,
+      "zero": 0.0
+     }
+    }
+   },
+   "expect": {
+    "canonical_json": "{\"1\":{\"class_type\":\"X\",\"inputs\":{\"big_int\":9223372036854775807,\"float\":0.1,\"float_whole\":8.0,\"huge\":1e+21,\"int\":7,\"negative\":-2.5,\"tiny\":1e-07,\"zero\":0.0}}}",
+    "sha256": "0122bd1137e002384da08ac0413a6d6b662668df75641067d31da83d66b7043a"
+   }
+  },
+  {
+   "id": "provenance/edge_text",
+   "feature": "provenance.graph_sha256",
+   "graph": {
+    "1": {
+     "class_type": "X",
+     "inputs": {
+      "unicode": "corgi éè 猫 🐕",
+      "escapes": "line\nbreak\t\"q\" \\",
+      "control": "\u0001",
+      "slash": "a/b"
+     }
+    }
+   },
+   "expect": {
+    "canonical_json": "{\"1\":{\"class_type\":\"X\",\"inputs\":{\"control\":\"\\u0001\",\"escapes\":\"line\\nbreak\\t\\\"q\\\" \\\\\",\"slash\":\"a/b\",\"unicode\":\"corgi éè 猫 🐕\"}}}",
+    "sha256": "8a20cb1b293ec219684e6af1805a97f28a23b030e2750b67a43be2cc089a70ee"
+   }
+  },
+  {
+   "id": "provenance/edge_order",
+   "feature": "provenance.graph_sha256",
+   "graph": {
+    "10": {
+     "class_type": "X",
+     "inputs": {
+      "b": 1,
+      "a": 2,
+      "B": 3
+     }
+    },
+    "2": {
+     "class_type": "Y",
+     "inputs": {
+      "list": [
+       3,
+       1,
+       2
+      ],
+      "none": null,
+      "flag": false
+     }
+    }
+   },
+   "expect": {
+    "canonical_json": "{\"10\":{\"class_type\":\"X\",\"inputs\":{\"B\":3,\"a\":2,\"b\":1}},\"2\":{\"class_type\":\"Y\",\"inputs\":{\"flag\":false,\"list\":[3,1,2],\"none\":null}}}",
+    "sha256": "39e1c853e589b6f3cdb604d52ae9b905419c850b11f88ffb85d464ce4dcb4330"
+   }
+  }
+ ]
+}

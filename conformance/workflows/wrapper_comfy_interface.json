@@ -1,0 +1,199 @@
+{
+  "comfy_interface": {
+    "version": 1,
+    "display_name": "Seamless texture",
+    "category": "texture",
+    "inputs": [
+      {
+        "name": "prompt",
+        "node_id": "6",
+        "input": "text",
+        "type": "Text",
+        "label": "Prompt"
+      },
+      {
+        "name": "seed",
+        "node_id": "3",
+        "input": "seed",
+        "type": "Seed",
+        "default": -1
+      },
+      {
+        "name": "steps",
+        "node_id": "3",
+        "input": "steps",
+        "type": "Int",
+        "min": 1,
+        "max": 50
+      },
+      {
+        "name": "sampler",
+        "node_id": "3",
+        "input": "sampler_name",
+        "type": "Enum",
+        "options": [
+          "euler",
+          "dpmpp_2m"
+        ]
+      },
+      {
+        "name": "checkpoint",
+        "node_id": "4",
+        "input": "ckpt_name",
+        "type": "Model",
+        "family": "sdxl-checkpoint",
+        "prefer": [
+          "sd_xl_base_1.0.safetensors"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "albedo",
+        "node_id": "9",
+        "kind": "Image",
+        "role": "base_color",
+        "hints": {
+          "blender": {
+            "colorspace": "sRGB"
+          }
+        }
+      }
+    ],
+    "presets": [
+      {
+        "name": "Draft",
+        "values": {
+          "steps": 8,
+          "sampler": "euler"
+        }
+      },
+      {
+        "name": "Final",
+        "values": {
+          "steps": 30,
+          "sampler": "dpmpp_2m"
+        }
+      }
+    ]
+  },
+  "prompt": {
+    "3": {
+      "class_type": "KSampler",
+      "_meta": {
+        "title": "KSampler"
+      },
+      "inputs": {
+        "seed": 156680208700286,
+        "steps": 20,
+        "cfg": 8.0,
+        "sampler_name": "euler",
+        "scheduler": "normal",
+        "denoise": 1.0,
+        "model": [
+          "4",
+          0
+        ],
+        "positive": [
+          "6",
+          0
+        ],
+        "negative": [
+          "7",
+          0
+        ],
+        "latent_image": [
+          "5",
+          0
+        ]
+      }
+    },
+    "4": {
+      "class_type": "CheckpointLoaderSimple",
+      "_meta": {
+        "title": "Load Checkpoint"
+      },
+      "inputs": {
+        "ckpt_name": "sd_xl_base_1.0.safetensors"
+      }
+    },
+    "5": {
+      "class_type": "EmptyLatentImage",
+      "_meta": {
+        "title": "Empty Latent Image"
+      },
+      "inputs": {
+        "width": 1024,
+        "height": 1024,
+        "batch_size": 1
+      }
+    },
+    "6": {
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+        "title": "CLIP Text Encode (Prompt)"
+      },
+      "inputs": {
+        "text": "mossy cobblestone, top-down",
+        "clip": [
+          "4",
+          1
+        ]
+      }
+    },
+    "7": {
+      "class_type": "CLIPTextEncode",
+      "_meta": {
+        "title": "CLIP Text Encode (Negative Prompt)"
+      },
+      "inputs": {
+        "text": "blurry, text",
+        "clip": [
+          "4",
+          1
+        ]
+      }
+    },
+    "8": {
+      "class_type": "VAEDecode",
+      "_meta": {
+        "title": "VAE Decode"
+      },
+      "inputs": {
+        "samples": [
+          "3",
+          0
+        ],
+        "vae": [
+          "4",
+          2
+        ]
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "_meta": {
+        "title": "Albedo"
+      },
+      "inputs": {
+        "filename_prefix": "albedo",
+        "images": [
+          "8",
+          0
+        ]
+      }
+    },
+    "10": {
+      "class_type": "PreviewImage",
+      "_meta": {
+        "title": "Preview Image"
+      },
+      "inputs": {
+        "images": [
+          "8",
+          0
+        ]
+      }
+    }
+  }
+}
