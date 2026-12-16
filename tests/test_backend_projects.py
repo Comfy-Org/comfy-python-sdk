@@ -33,6 +33,17 @@ def _sent(server: Any) -> list[tuple[str, str | None]]:
     return [(f"{m} {p.split('?')[0]}", v) for m, p, v in server.state.project_headers if v]
 
 
+def _writes(server: Any) -> list[tuple[str, str | None]]:
+    """(method + path, project header or None) for every upload and job write."""
+    calls = [(f"{m} {p.split('?')[0]}", v) for m, p, v in server.state.project_headers]
+    writes = [
+        (c, v) for c, v in calls if c.startswith("POST /api/v2/assets") or c == "POST /api/v2/jobs"
+    ]
+    assert any(c.startswith("POST /api/v2/assets") for c, _ in writes), "no upload was made"
+    assert any(c == "POST /api/v2/jobs" for c, _ in writes), "no job was submitted"
+    return writes
+
+
 # --- profiles --------------------------------------------------------------------------
 
 
@@ -105,7 +116,7 @@ def test_a_per_call_project_wins_for_the_job_and_its_uploads(server: Any, tmp_pa
     backend = Backend.deployment(server.base_url, api_key="k", project_id="p-1")
     with Session(backend) as session:
         job = session.run(_wf(tmp_path), project_id="p-2")
-    assert {value for _, value in _sent(server)} == {"p-2"}
+    assert all(value == "p-2" for _, value in _writes(server))
     assert job.provenance()["backend"]["project_id"] == "p-2"
 
 
@@ -123,5 +134,5 @@ async def test_async_session_places_the_job_in_the_project(server: Any, tmp_path
     backend = Backend.deployment(server.base_url, api_key="k", project_id="p-1")
     async with AsyncSession(backend) as session:
         job = await session.submit(_wf(tmp_path))
-    assert {value for _, value in _sent(server)} == {"p-1"}
+    assert all(value == "p-1" for _, value in _writes(server))
     assert job.project_id == "p-1"

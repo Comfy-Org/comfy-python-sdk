@@ -113,8 +113,10 @@ async def acatalog_url(base_url: str, kind: str, client: httpx.AsyncClient) -> s
     except (httpx.HTTPError, ValueError):
         body = None
     upstream = body.get("upstream") if isinstance(body, dict) else None
-    if isinstance(body, dict) and body.get("status") == "healthy" and isinstance(upstream, str):
-        return f"{upstream.rstrip('/')}/object_info"
+    upstream = upstream.rstrip("/") if isinstance(upstream, str) else ""
+    # An empty upstream falls back to the backend's own catalog, as catalog_url does.
+    if isinstance(body, dict) and body.get("status") == "healthy" and upstream:
+        return f"{upstream}/object_info"
     return f"{base}/api/object_info"
 
 
@@ -122,8 +124,16 @@ def key_check_url(base_url: str) -> str:
     return f"{base_url.rstrip('/')}/api/v2/assets/{_ZERO_ASSET}"
 
 
-def key_accepted(status: int) -> bool:
-    return status not in (401, 403)
+def key_accepted(status: int) -> bool | None:
+    """``False`` for 401/403, ``True`` when the request got past authentication
+    (the probe asks for an asset that doesn't exist, so 404 is the expected
+    answer), and ``None`` for anything else, such as a 503, that says nothing
+    about the key."""
+    if status in (401, 403):
+        return False
+    if status == 404 or 200 <= status < 300:
+        return True
+    return None
 
 
 __all__ = ["NodeCatalog", "graph_classes", "is_loopback"]

@@ -150,6 +150,11 @@ class WorkflowInterface:
         from the model's declared output modalities. ``origin`` is
         ``"model_schema"``, and ``hints["router"]`` names the model, its
         families and any input it could not map.
+
+        A model has no graph, so every input and output has ``node_id`` ``""``.
+        :meth:`to_manifest` still describes it (for display and comparison),
+        but the result is not a workflow manifest and :meth:`from_manifest`
+        refuses it.
         """
         from .model import interface_from_model_schema
 
@@ -521,7 +526,7 @@ def _parse_input(raw: Any, path: str, graph: Mapping[str, Any] | None) -> Interf
         source=_opt_str(obj, "source", path) or "user",
         hints=_hints(obj, path),
     )
-    if spec.default is not None and spec.type != "File":
+    if spec.default is not None:  # a File default must be a path, as coerce() requires
         try:
             _coerce(spec, spec.default)
         except InvalidInputValue as exc:

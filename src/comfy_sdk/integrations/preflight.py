@@ -42,7 +42,8 @@ class Preflight:
     backend_kind: str
     #: Whether the backend answered at all.
     reachable: bool
-    #: ``True`` accepted, ``False`` rejected (401/403), ``None`` not needed or not checked.
+    #: ``True`` accepted, ``False`` rejected (401/403), ``None`` not needed or unknown
+    #: (no answer, or one such as a 503 that says nothing about the key).
     key_ok: bool | None
     #: Whether the node catalog was read. When ``False``, the node fields are empty
     #: because they are unknown, not because nothing is missing.
@@ -55,13 +56,17 @@ class Preflight:
     input_problems: tuple[str, ...] = ()
 
     @property
-    def spends_credits(self) -> bool:
-        """Whether running it spends Comfy Credits.
+    def spends_credits(self) -> bool | None:
+        """Whether running it spends Comfy Credits; ``None`` when unknown.
 
         Always on Cloud, a deployment or Router; on a local backend, only when
-        the graph uses Partner Nodes.
+        the graph uses Partner Nodes. ``None`` when a local backend's node
+        list couldn't be read, so Partner Nodes weren't checked: a host should
+        treat that as a run that may spend, not as a free one.
         """
-        return self.backend_kind in CHARGING_KINDS or bool(self.partner_nodes)
+        if self.backend_kind in CHARGING_KINDS or self.partner_nodes:
+            return True
+        return False if self.catalog_checked else None
 
     @property
     def ok(self) -> bool:
@@ -79,7 +84,11 @@ class Preflight:
         if not self.reachable:
             out.append(f"{self.backend} did not answer.")
         if self.key_ok is False:
-            out.append(f"{self.backend} rejected the API key.")
+            out.append(
+                f"{self.backend} rejected the API key."
+                if self.backend_kind != "local"
+                else f"{self.backend} rejected the request: check the proxy token."
+            )
         if self.reachable and self.key_ok is not False and not self.catalog_checked:
             out.append(f"Couldn't read {self.backend}'s node list, so nodes weren't checked.")
         if self.missing_nodes:
@@ -126,8 +135,8 @@ def _finish(
         reachable=reachable,
         key_ok=key_ok,
         catalog_checked=catalog is not None,
-        missing_nodes=catalog.missing(classes) if catalog else (),
-        partner_nodes=catalog.partner(classes) if catalog else (),
+        missing_nodes=catalog.missing(classes) if catalog is not None else (),
+        partner_nodes=catalog.partner(classes) if catalog is not None else (),
         input_problems=tuple(workflow.problems()),
     )
 
@@ -167,7 +176,16 @@ def _probe(conn: _Conn) -> tuple[bool, bool | None]:
         response = httpx.get(url, headers=conn.headers(url), timeout=_PROBE_TIMEOUT)
     except httpx.HTTPError:
         return False, None
-    return True, key_accepted(response.status_code) if conn.key_needed() else None
+    return True, _key_status(conn, response.status_code)
+
+
+def _key_status(conn: _Conn, status: int) -> bool | None:
+    accepted = key_accepted(status)
+    if conn.key_needed():
+        return accepted
+    # A local proxy with no token configured here: only its refusal says
+    # anything (it was started with a token this profile lacks).
+    return False if accepted is False else None
 
 
 async def _aprobe(conn: _Conn, client: httpx.AsyncClient) -> tuple[bool, bool | None]:
@@ -176,7 +194,7 @@ async def _aprobe(conn: _Conn, client: httpx.AsyncClient) -> tuple[bool, bool | 
         response = await client.get(url, headers=conn.headers(url), timeout=_PROBE_TIMEOUT)
     except httpx.HTTPError:
         return False, None
-    return True, key_accepted(response.status_code) if conn.key_needed() else None
+    return True, _key_status(conn, response.status_code)
 
 
 def run_preflight(

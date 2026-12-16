@@ -88,6 +88,8 @@ class Backend:
                 "pass the key as api_key or api_key_env instead"
             )
         _check_url(self.base_url, f"backend {self.name!r} base_url")
+        if not urlsplit(self.base_url).hostname:
+            raise ValueError(f"backend {self.name!r} base_url has no host name: {self.base_url!r}")
         if self.kind == "local" and self.api_key_env == API_KEY_ENV_VAR:
             # The shared key is a Cloud key: never send it to a local proxy.
             # A proxy token comes from api_key, or an api_key_env of its own.
@@ -290,6 +292,12 @@ class Backend:
         )
 
 
+def _check_profile_name(name: str) -> None:
+    # Saved settings keep the default's name under "default" beside the profiles.
+    if name == "default":
+        raise ValueError("'default' is reserved for the default profile's name; pick another")
+
+
 class Backends:
     """A named set of :class:`Backend` profiles with one default.
 
@@ -307,6 +315,8 @@ class Backends:
     """
 
     def __init__(self, backends: Mapping[str, Backend] | None = None, default: str | None = None):
+        for name in backends or {}:
+            _check_profile_name(name)
         self._backends: dict[str, Backend] = dict(backends or {})
         if default is not None and default not in self._backends:
             raise KeyError(f"default backend {default!r} is not defined")
@@ -366,6 +376,7 @@ class Backends:
 
     def add(self, backend: Backend, *, default: bool = False) -> None:
         """Add or replace a profile; ``default=True`` also makes it the default."""
+        _check_profile_name(backend.name)
         self._backends[backend.name] = backend
         if default:
             self._default = backend.name

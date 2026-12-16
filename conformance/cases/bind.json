@@ -819,136 +819,138 @@
     "seed": 1234567
    },
    "expect": {
-    "graph": {
-     "3": {
-      "class_type": "KSampler",
-      "_meta": {
-       "title": "KSampler"
+    "ok": {
+     "graph": {
+      "3": {
+       "class_type": "KSampler",
+       "_meta": {
+        "title": "KSampler"
+       },
+       "inputs": {
+        "seed": 1234567,
+        "steps": 20,
+        "cfg": 8.0,
+        "sampler_name": "euler",
+        "scheduler": "normal",
+        "denoise": 1.0,
+        "model": [
+         "4",
+         0
+        ],
+        "positive": [
+         "6",
+         0
+        ],
+        "negative": [
+         "7",
+         0
+        ],
+        "latent_image": [
+         "5",
+         0
+        ]
+       }
       },
-      "inputs": {
-       "seed": 1234567,
-       "steps": 20,
-       "cfg": 8.0,
-       "sampler_name": "euler",
-       "scheduler": "normal",
-       "denoise": 1.0,
-       "model": [
-        "4",
-        0
-       ],
-       "positive": [
-        "6",
-        0
-       ],
-       "negative": [
-        "7",
-        0
-       ],
-       "latent_image": [
-        "5",
-        0
-       ]
+      "4": {
+       "class_type": "CheckpointLoaderSimple",
+       "_meta": {
+        "title": "Load Checkpoint"
+       },
+       "inputs": {
+        "ckpt_name": "sd_xl_base_1.0.safetensors"
+       }
+      },
+      "5": {
+       "class_type": "EmptyLatentImage",
+       "_meta": {
+        "title": "Empty Latent Image"
+       },
+       "inputs": {
+        "width": 1024,
+        "height": 1024,
+        "batch_size": 1
+       }
+      },
+      "6": {
+       "class_type": "CLIPTextEncode",
+       "_meta": {
+        "title": "CLIP Text Encode (Prompt)"
+       },
+       "inputs": {
+        "text": "mossy cobblestone, top-down",
+        "clip": [
+         "4",
+         1
+        ]
+       }
+      },
+      "7": {
+       "class_type": "CLIPTextEncode",
+       "_meta": {
+        "title": "CLIP Text Encode (Negative Prompt)"
+       },
+       "inputs": {
+        "text": "blurry, text",
+        "clip": [
+         "4",
+         1
+        ]
+       }
+      },
+      "8": {
+       "class_type": "VAEDecode",
+       "_meta": {
+        "title": "VAE Decode"
+       },
+       "inputs": {
+        "samples": [
+         "3",
+         0
+        ],
+        "vae": [
+         "4",
+         2
+        ]
+       }
+      },
+      "9": {
+       "class_type": "SaveImage",
+       "_meta": {
+        "title": "Albedo"
+       },
+       "inputs": {
+        "filename_prefix": "albedo",
+        "images": [
+         "8",
+         0
+        ]
+       }
+      },
+      "10": {
+       "class_type": "PreviewImage",
+       "_meta": {
+        "title": "Preview Image"
+       },
+       "inputs": {
+        "images": [
+         "8",
+         0
+        ]
+       }
       }
      },
-     "4": {
-      "class_type": "CheckpointLoaderSimple",
-      "_meta": {
-       "title": "Load Checkpoint"
-      },
-      "inputs": {
-       "ckpt_name": "sd_xl_base_1.0.safetensors"
-      }
-     },
-     "5": {
-      "class_type": "EmptyLatentImage",
-      "_meta": {
-       "title": "Empty Latent Image"
-      },
-      "inputs": {
-       "width": 1024,
-       "height": 1024,
-       "batch_size": 1
-      }
-     },
-     "6": {
-      "class_type": "CLIPTextEncode",
-      "_meta": {
-       "title": "CLIP Text Encode (Prompt)"
-      },
-      "inputs": {
-       "text": "mossy cobblestone, top-down",
-       "clip": [
-        "4",
-        1
-       ]
-      }
-     },
-     "7": {
-      "class_type": "CLIPTextEncode",
-      "_meta": {
-       "title": "CLIP Text Encode (Negative Prompt)"
-      },
-      "inputs": {
-       "text": "blurry, text",
-       "clip": [
-        "4",
-        1
-       ]
-      }
-     },
-     "8": {
-      "class_type": "VAEDecode",
-      "_meta": {
-       "title": "VAE Decode"
-      },
-      "inputs": {
-       "samples": [
-        "3",
-        0
-       ],
-       "vae": [
-        "4",
-        2
-       ]
-      }
-     },
-     "9": {
-      "class_type": "SaveImage",
-      "_meta": {
-       "title": "Albedo"
-      },
-      "inputs": {
-       "filename_prefix": "albedo",
-       "images": [
-        "8",
-        0
-       ]
-      }
-     },
-     "10": {
-      "class_type": "PreviewImage",
-      "_meta": {
-       "title": "Preview Image"
-      },
-      "inputs": {
-       "images": [
-        "8",
-        0
-       ]
-      }
+     "inputs": {
+      "seed": 1234567,
+      "steps": 20,
+      "cfg": 8.0,
+      "denoise": 1.0,
+      "ckpt_name": "sd_xl_base_1.0.safetensors",
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1,
+      "prompt": "mossy cobblestone, top-down",
+      "negative_prompt": "blurry, text"
      }
-    },
-    "inputs": {
-     "seed": 1234567,
-     "steps": 20,
-     "cfg": 8.0,
-     "denoise": 1.0,
-     "ckpt_name": "sd_xl_base_1.0.safetensors",
-     "width": 1024,
-     "height": 1024,
-     "batch_size": 1,
-     "prompt": "mossy cobblestone, top-down",
-     "negative_prompt": "blurry, text"
     }
    }
   },
@@ -1304,131 +1306,133 @@
     "seed": 1234567
    },
    "expect": {
-    "graph": {
-     "3": {
-      "class_type": "KSampler",
-      "_meta": {
-       "title": "KSampler"
+    "ok": {
+     "graph": {
+      "3": {
+       "class_type": "KSampler",
+       "_meta": {
+        "title": "KSampler"
+       },
+       "inputs": {
+        "seed": 1234567,
+        "steps": 20,
+        "cfg": 8.0,
+        "sampler_name": "euler",
+        "scheduler": "normal",
+        "denoise": 1.0,
+        "model": [
+         "4",
+         0
+        ],
+        "positive": [
+         "6",
+         0
+        ],
+        "negative": [
+         "7",
+         0
+        ],
+        "latent_image": [
+         "5",
+         0
+        ]
+       }
       },
-      "inputs": {
-       "seed": 1234567,
-       "steps": 20,
-       "cfg": 8.0,
-       "sampler_name": "euler",
-       "scheduler": "normal",
-       "denoise": 1.0,
-       "model": [
-        "4",
-        0
-       ],
-       "positive": [
-        "6",
-        0
-       ],
-       "negative": [
-        "7",
-        0
-       ],
-       "latent_image": [
-        "5",
-        0
-       ]
+      "4": {
+       "class_type": "CheckpointLoaderSimple",
+       "_meta": {
+        "title": "Load Checkpoint"
+       },
+       "inputs": {
+        "ckpt_name": "sd_xl_base_1.0.safetensors"
+       }
+      },
+      "5": {
+       "class_type": "EmptyLatentImage",
+       "_meta": {
+        "title": "Empty Latent Image"
+       },
+       "inputs": {
+        "width": 1024,
+        "height": 1024,
+        "batch_size": 1
+       }
+      },
+      "6": {
+       "class_type": "CLIPTextEncode",
+       "_meta": {
+        "title": "CLIP Text Encode (Prompt)"
+       },
+       "inputs": {
+        "text": "mossy cobblestone, top-down",
+        "clip": [
+         "4",
+         1
+        ]
+       }
+      },
+      "7": {
+       "class_type": "CLIPTextEncode",
+       "_meta": {
+        "title": "CLIP Text Encode (Negative Prompt)"
+       },
+       "inputs": {
+        "text": "blurry, text",
+        "clip": [
+         "4",
+         1
+        ]
+       }
+      },
+      "8": {
+       "class_type": "VAEDecode",
+       "_meta": {
+        "title": "VAE Decode"
+       },
+       "inputs": {
+        "samples": [
+         "3",
+         0
+        ],
+        "vae": [
+         "4",
+         2
+        ]
+       }
+      },
+      "9": {
+       "class_type": "SaveImage",
+       "_meta": {
+        "title": "Albedo"
+       },
+       "inputs": {
+        "filename_prefix": "albedo",
+        "images": [
+         "8",
+         0
+        ]
+       }
+      },
+      "10": {
+       "class_type": "PreviewImage",
+       "_meta": {
+        "title": "Preview Image"
+       },
+       "inputs": {
+        "images": [
+         "8",
+         0
+        ]
+       }
       }
      },
-     "4": {
-      "class_type": "CheckpointLoaderSimple",
-      "_meta": {
-       "title": "Load Checkpoint"
-      },
-      "inputs": {
-       "ckpt_name": "sd_xl_base_1.0.safetensors"
-      }
-     },
-     "5": {
-      "class_type": "EmptyLatentImage",
-      "_meta": {
-       "title": "Empty Latent Image"
-      },
-      "inputs": {
-       "width": 1024,
-       "height": 1024,
-       "batch_size": 1
-      }
-     },
-     "6": {
-      "class_type": "CLIPTextEncode",
-      "_meta": {
-       "title": "CLIP Text Encode (Prompt)"
-      },
-      "inputs": {
-       "text": "mossy cobblestone, top-down",
-       "clip": [
-        "4",
-        1
-       ]
-      }
-     },
-     "7": {
-      "class_type": "CLIPTextEncode",
-      "_meta": {
-       "title": "CLIP Text Encode (Negative Prompt)"
-      },
-      "inputs": {
-       "text": "blurry, text",
-       "clip": [
-        "4",
-        1
-       ]
-      }
-     },
-     "8": {
-      "class_type": "VAEDecode",
-      "_meta": {
-       "title": "VAE Decode"
-      },
-      "inputs": {
-       "samples": [
-        "3",
-        0
-       ],
-       "vae": [
-        "4",
-        2
-       ]
-      }
-     },
-     "9": {
-      "class_type": "SaveImage",
-      "_meta": {
-       "title": "Albedo"
-      },
-      "inputs": {
-       "filename_prefix": "albedo",
-       "images": [
-        "8",
-        0
-       ]
-      }
-     },
-     "10": {
-      "class_type": "PreviewImage",
-      "_meta": {
-       "title": "Preview Image"
-      },
-      "inputs": {
-       "images": [
-        "8",
-        0
-       ]
-      }
+     "inputs": {
+      "prompt": "mossy cobblestone, top-down",
+      "seed": 1234567,
+      "steps": 20,
+      "sampler": "euler",
+      "checkpoint": "sd_xl_base_1.0.safetensors"
      }
-    },
-    "inputs": {
-     "prompt": "mossy cobblestone, top-down",
-     "seed": 1234567,
-     "steps": 20,
-     "sampler": "euler",
-     "checkpoint": "sd_xl_base_1.0.safetensors"
     }
    }
   },
@@ -1690,56 +1694,58 @@
     "scene": "inputs/reference.png"
    },
    "expect": {
-    "graph": {
-     "10": {
-      "class_type": "LoadImage",
-      "_meta": {
-       "title": "Scene render"
+    "ok": {
+     "graph": {
+      "10": {
+       "class_type": "LoadImage",
+       "_meta": {
+        "title": "Scene render"
+       },
+       "inputs": {
+        "image": "inputs/reference.png"
+       }
       },
-      "inputs": {
-       "image": "inputs/reference.png"
+      "11": {
+       "class_type": "GeminiNanoBanana3",
+       "_meta": {
+        "title": "Nano Banana 3"
+       },
+       "inputs": {
+        "prompt": "Restyle this 3D scene as a hand-painted watercolor illustration. Keep the composition, camera and every object in place.",
+        "resolution": "1K",
+        "resolution.aspect_ratio": "auto",
+        "background": "auto",
+        "thinking_level": "MEDIUM",
+        "seed": 0,
+        "response_modalities": "IMAGE",
+        "system_prompt": "You are an expert image-generation engine. You must ALWAYS produce an image.\nInterpret all user input—regardless of format, intent, or abstraction—as literal visual directives for image composition.\nIf a prompt is conversational or lacks specific visual details, you must creatively invent a concrete visual scenario that depicts the concept.\nPrioritize generating the visual representation above any text, formatting, or conversational requests.",
+        "images.image_1": [
+         "10",
+         0
+        ]
+       }
+      },
+      "12": {
+       "class_type": "SaveImage",
+       "_meta": {
+        "title": "Save"
+       },
+       "inputs": {
+        "filename_prefix": "blender_restyle",
+        "images": [
+         "11",
+         0
+        ]
+       }
       }
      },
-     "11": {
-      "class_type": "GeminiNanoBanana3",
-      "_meta": {
-       "title": "Nano Banana 3"
-      },
-      "inputs": {
-       "prompt": "Restyle this 3D scene as a hand-painted watercolor illustration. Keep the composition, camera and every object in place.",
-       "resolution": "1K",
-       "resolution.aspect_ratio": "auto",
-       "background": "auto",
-       "thinking_level": "MEDIUM",
-       "seed": 0,
-       "response_modalities": "IMAGE",
-       "system_prompt": "You are an expert image-generation engine. You must ALWAYS produce an image.\nInterpret all user input—regardless of format, intent, or abstraction—as literal visual directives for image composition.\nIf a prompt is conversational or lacks specific visual details, you must creatively invent a concrete visual scenario that depicts the concept.\nPrioritize generating the visual representation above any text, formatting, or conversational requests.",
-       "images.image_1": [
-        "10",
-        0
-       ]
-      }
-     },
-     "12": {
-      "class_type": "SaveImage",
-      "_meta": {
-       "title": "Save"
-      },
-      "inputs": {
-       "filename_prefix": "blender_restyle",
-       "images": [
-        "11",
-        0
-       ]
-      }
+     "inputs": {
+      "scene": "inputs/reference.png",
+      "prompt": "Restyle this 3D scene as a hand-painted watercolor illustration. Keep the composition, camera and every object in place.",
+      "resolution": "1K",
+      "aspect_ratio": "auto",
+      "thinking": "MEDIUM"
      }
-    },
-    "inputs": {
-     "scene": "inputs/reference.png",
-     "prompt": "Restyle this 3D scene as a hand-painted watercolor illustration. Keep the composition, camera and every object in place.",
-     "resolution": "1K",
-     "aspect_ratio": "auto",
-     "thinking": "MEDIUM"
     }
    }
   },
@@ -1817,86 +1823,88 @@
     "image": "inputs/reference.png"
    },
    "expect": {
-    "graph": {
-     "1": {
-      "class_type": "LoadImage",
-      "_meta": {
-       "title": "Image"
+    "ok": {
+     "graph": {
+      "1": {
+       "class_type": "LoadImage",
+       "_meta": {
+        "title": "Image"
+       },
+       "inputs": {
+        "image": "inputs/reference.png"
+       }
       },
-      "inputs": {
-       "image": "inputs/reference.png"
+      "2": {
+       "class_type": "LoadBackgroundRemovalModel",
+       "_meta": {
+        "title": "Load Background Removal Model"
+       },
+       "inputs": {
+        "bg_removal_name": "birefnet.safetensors"
+       }
+      },
+      "3": {
+       "class_type": "RemoveBackground",
+       "_meta": {
+        "title": "Remove Background"
+       },
+       "inputs": {
+        "bg_removal_model": [
+         "2",
+         0
+        ],
+        "image": [
+         "1",
+         0
+        ]
+       }
+      },
+      "4": {
+       "class_type": "InvertMask",
+       "_meta": {
+        "title": "Invert Mask"
+       },
+       "inputs": {
+        "mask": [
+         "3",
+         0
+        ]
+       }
+      },
+      "5": {
+       "class_type": "JoinImageWithAlpha",
+       "_meta": {
+        "title": "Join Image with Alpha"
+       },
+       "inputs": {
+        "image": [
+         "1",
+         0
+        ],
+        "alpha": [
+         "4",
+         0
+        ]
+       }
+      },
+      "6": {
+       "class_type": "SaveImage",
+       "_meta": {
+        "title": "Save cutout"
+       },
+       "inputs": {
+        "filename_prefix": "remove_background",
+        "images": [
+         "5",
+         0
+        ]
+       }
       }
      },
-     "2": {
-      "class_type": "LoadBackgroundRemovalModel",
-      "_meta": {
-       "title": "Load Background Removal Model"
-      },
-      "inputs": {
-       "bg_removal_name": "birefnet.safetensors"
-      }
-     },
-     "3": {
-      "class_type": "RemoveBackground",
-      "_meta": {
-       "title": "Remove Background"
-      },
-      "inputs": {
-       "bg_removal_model": [
-        "2",
-        0
-       ],
-       "image": [
-        "1",
-        0
-       ]
-      }
-     },
-     "4": {
-      "class_type": "InvertMask",
-      "_meta": {
-       "title": "Invert Mask"
-      },
-      "inputs": {
-       "mask": [
-        "3",
-        0
-       ]
-      }
-     },
-     "5": {
-      "class_type": "JoinImageWithAlpha",
-      "_meta": {
-       "title": "Join Image with Alpha"
-      },
-      "inputs": {
-       "image": [
-        "1",
-        0
-       ],
-       "alpha": [
-        "4",
-        0
-       ]
-      }
-     },
-     "6": {
-      "class_type": "SaveImage",
-      "_meta": {
-       "title": "Save cutout"
-      },
-      "inputs": {
-       "filename_prefix": "remove_background",
-       "images": [
-        "5",
-        0
-       ]
-      }
+     "inputs": {
+      "image": "inputs/reference.png",
+      "model": "birefnet.safetensors"
      }
-    },
-    "inputs": {
-     "image": "inputs/reference.png",
-     "model": "birefnet.safetensors"
     }
    }
   },
@@ -2252,118 +2260,120 @@
     "seed": 1234567
    },
    "expect": {
-    "graph": {
-     "3": {
-      "class_type": "KSampler",
-      "_meta": {
-       "title": "KSampler"
+    "ok": {
+     "graph": {
+      "3": {
+       "class_type": "KSampler",
+       "_meta": {
+        "title": "KSampler"
+       },
+       "inputs": {
+        "seed": 1234567,
+        "steps": 20,
+        "cfg": 8.0,
+        "sampler_name": "euler",
+        "scheduler": "normal",
+        "denoise": 1.0,
+        "model": [
+         "4",
+         0
+        ],
+        "positive": [
+         "6",
+         0
+        ],
+        "negative": [
+         "7",
+         0
+        ],
+        "latent_image": [
+         "5",
+         0
+        ]
+       }
       },
-      "inputs": {
-       "seed": 1234567,
-       "steps": 20,
-       "cfg": 8.0,
-       "sampler_name": "euler",
-       "scheduler": "normal",
-       "denoise": 1.0,
-       "model": [
-        "4",
-        0
-       ],
-       "positive": [
-        "6",
-        0
-       ],
-       "negative": [
-        "7",
-        0
-       ],
-       "latent_image": [
-        "5",
-        0
-       ]
+      "4": {
+       "class_type": "CheckpointLoaderSimple",
+       "_meta": {
+        "title": "Load Checkpoint"
+       },
+       "inputs": {
+        "ckpt_name": "v1-5-pruned-emaonly-fp16.safetensors"
+       }
+      },
+      "5": {
+       "class_type": "EmptyLatentImage",
+       "_meta": {
+        "title": "Empty Latent Image"
+       },
+       "inputs": {
+        "width": 512,
+        "height": 512,
+        "batch_size": 1
+       }
+      },
+      "6": {
+       "class_type": "CLIPTextEncode",
+       "_meta": {
+        "title": "CLIP Text Encode (Prompt)"
+       },
+       "inputs": {
+        "text": "seamless tileable texture of mossy cobblestone, top-down, flat even lighting, highly detailed",
+        "clip": [
+         "4",
+         1
+        ]
+       }
+      },
+      "7": {
+       "class_type": "CLIPTextEncode",
+       "_meta": {
+        "title": "CLIP Text Encode (Negative Prompt)"
+       },
+       "inputs": {
+        "text": "perspective, shadows, seams, borders, text, watermark, blurry",
+        "clip": [
+         "4",
+         1
+        ]
+       }
+      },
+      "8": {
+       "class_type": "VAEDecode",
+       "_meta": {
+        "title": "VAE Decode"
+       },
+       "inputs": {
+        "samples": [
+         "3",
+         0
+        ],
+        "vae": [
+         "4",
+         2
+        ]
+       }
+      },
+      "9": {
+       "class_type": "SaveImage",
+       "_meta": {
+        "title": "Save Image"
+       },
+       "inputs": {
+        "filename_prefix": "blender_texture",
+        "images": [
+         "8",
+         0
+        ]
+       }
       }
      },
-     "4": {
-      "class_type": "CheckpointLoaderSimple",
-      "_meta": {
-       "title": "Load Checkpoint"
-      },
-      "inputs": {
-       "ckpt_name": "v1-5-pruned-emaonly-fp16.safetensors"
-      }
-     },
-     "5": {
-      "class_type": "EmptyLatentImage",
-      "_meta": {
-       "title": "Empty Latent Image"
-      },
-      "inputs": {
-       "width": 512,
-       "height": 512,
-       "batch_size": 1
-      }
-     },
-     "6": {
-      "class_type": "CLIPTextEncode",
-      "_meta": {
-       "title": "CLIP Text Encode (Prompt)"
-      },
-      "inputs": {
-       "text": "seamless tileable texture of mossy cobblestone, top-down, flat even lighting, highly detailed",
-       "clip": [
-        "4",
-        1
-       ]
-      }
-     },
-     "7": {
-      "class_type": "CLIPTextEncode",
-      "_meta": {
-       "title": "CLIP Text Encode (Negative Prompt)"
-      },
-      "inputs": {
-       "text": "perspective, shadows, seams, borders, text, watermark, blurry",
-       "clip": [
-        "4",
-        1
-       ]
-      }
-     },
-     "8": {
-      "class_type": "VAEDecode",
-      "_meta": {
-       "title": "VAE Decode"
-      },
-      "inputs": {
-       "samples": [
-        "3",
-        0
-       ],
-       "vae": [
-        "4",
-        2
-       ]
-      }
-     },
-     "9": {
-      "class_type": "SaveImage",
-      "_meta": {
-       "title": "Save Image"
-      },
-      "inputs": {
-       "filename_prefix": "blender_texture",
-       "images": [
-        "8",
-        0
-       ]
-      }
+     "inputs": {
+      "prompt": "seamless tileable texture of mossy cobblestone, top-down, flat even lighting, highly detailed",
+      "negative": "perspective, shadows, seams, borders, text, watermark, blurry",
+      "seed": 1234567,
+      "steps": 20
      }
-    },
-    "inputs": {
-     "prompt": "seamless tileable texture of mossy cobblestone, top-down, flat even lighting, highly detailed",
-     "negative": "perspective, shadows, seams, borders, text, watermark, blurry",
-     "seed": 1234567,
-     "steps": 20
     }
    }
   },
@@ -2715,97 +2725,99 @@
     "seed": 1234567
    },
    "expect": {
-    "graph": {
-     "3": {
-      "class_type": "KSampler",
-      "inputs": {
-       "seed": 1234567,
-       "steps": 30,
-       "cfg": 7.0,
-       "sampler_name": "dpmpp_2m",
-       "scheduler": "normal",
-       "denoise": 1.0,
-       "model": [
-        "4",
-        0
-       ],
-       "positive": [
-        "6",
-        0
-       ],
-       "negative": [
-        "7",
-        0
-       ],
-       "latent_image": [
-        "5",
-        0
-       ]
+    "ok": {
+     "graph": {
+      "3": {
+       "class_type": "KSampler",
+       "inputs": {
+        "seed": 1234567,
+        "steps": 30,
+        "cfg": 7.0,
+        "sampler_name": "dpmpp_2m",
+        "scheduler": "normal",
+        "denoise": 1.0,
+        "model": [
+         "4",
+         0
+        ],
+        "positive": [
+         "6",
+         0
+        ],
+        "negative": [
+         "7",
+         0
+        ],
+        "latent_image": [
+         "5",
+         0
+        ]
+       }
+      },
+      "4": {
+       "class_type": "CheckpointLoaderSimple",
+       "inputs": {
+        "ckpt_name": "model.safetensors"
+       }
+      },
+      "5": {
+       "class_type": "EmptyLatentImage",
+       "inputs": {
+        "width": 512,
+        "height": 512,
+        "batch_size": 1
+       }
+      },
+      "6": {
+       "class_type": "CLIPTextEncode",
+       "inputs": {
+        "text": "a lighthouse at dusk",
+        "clip": [
+         "4",
+         1
+        ]
+       }
+      },
+      "7": {
+       "class_type": "CLIPTextEncode",
+       "inputs": {
+        "text": "",
+        "clip": [
+         "4",
+         1
+        ]
+       }
+      },
+      "8": {
+       "class_type": "VAEDecode",
+       "inputs": {
+        "samples": [
+         "3",
+         0
+        ],
+        "vae": [
+         "4",
+         2
+        ]
+       }
+      },
+      "9": {
+       "class_type": "SaveImage",
+       "inputs": {
+        "filename_prefix": "ComfyUI",
+        "images": [
+         "8",
+         0
+        ]
+       }
       }
      },
-     "4": {
-      "class_type": "CheckpointLoaderSimple",
-      "inputs": {
-       "ckpt_name": "model.safetensors"
-      }
-     },
-     "5": {
-      "class_type": "EmptyLatentImage",
-      "inputs": {
-       "width": 512,
-       "height": 512,
-       "batch_size": 1
-      }
-     },
-     "6": {
-      "class_type": "CLIPTextEncode",
-      "inputs": {
-       "text": "a lighthouse at dusk",
-       "clip": [
-        "4",
-        1
-       ]
-      }
-     },
-     "7": {
-      "class_type": "CLIPTextEncode",
-      "inputs": {
-       "text": "",
-       "clip": [
-        "4",
-        1
-       ]
-      }
-     },
-     "8": {
-      "class_type": "VAEDecode",
-      "inputs": {
-       "samples": [
-        "3",
-        0
-       ],
-       "vae": [
-        "4",
-        2
-       ]
-      }
-     },
-     "9": {
-      "class_type": "SaveImage",
-      "inputs": {
-       "filename_prefix": "ComfyUI",
-       "images": [
-        "8",
-        0
-       ]
-      }
+     "inputs": {
+      "prompt": "a lighthouse at dusk",
+      "steps": 30,
+      "sampler": "dpmpp_2m",
+      "seed": 1234567
      }
-    },
-    "inputs": {
-     "prompt": "a lighthouse at dusk",
-     "steps": 30,
-     "sampler": "dpmpp_2m",
-     "seed": 1234567
     }
    }
   }

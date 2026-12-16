@@ -236,3 +236,16 @@ def test_a_disabled_key_source_survives_a_save(monkeypatch: pytest.MonkeyPatch) 
     assert loaded.api_key_env is None
     with pytest.raises(MissingApiKey):
         loaded.resolve_key()
+
+
+def test_a_url_without_a_host_is_refused() -> None:
+    with pytest.raises(ValueError, match="no host name"):
+        Backend.deployment("http://:8189")
+    assert Backend.deployment("http://10.0.0.5:8189/prefix").base_url.endswith("/prefix")
+
+
+def test_default_is_not_a_profile_name() -> None:
+    with pytest.raises(ValueError, match="reserved"):
+        Backends().add(Backend.local(name="default"))
+    with pytest.raises(ValueError, match="reserved"):
+        Backends({"default": Backend.local(name="default")})

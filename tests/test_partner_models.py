@@ -200,11 +200,13 @@ def test_falls_back_to_the_schema_when_the_node_is_missing(server: Any) -> None:
 
 
 def test_source_schema_skips_the_catalog(server: Any) -> None:
-    server.state.object_info = {**HAPPYWAN}
-    server.state.schema_document = json.loads((ROUTER / "flux_2_pro.json").read_text("utf-8"))
+    server.state.object_info = {**HAPPYWAN}  # the node is there, and still not read
+    server.state.schema_models.add("wan/happywan")
+    server.state.schema_document = json.loads((ROUTER / "wan_happywan.json").read_text("utf-8"))
     with Comfy(api_key="key") as client:
-        model = Session(client).bind_model("bfl/flux-2-pro")  # no binding: schema
-    assert model.interface.origin == "model_schema"
+        model = Session(client).bind_model("wan/happywan", source="schema")
+    assert model.interface.origin == "model_schema" and model.binding is None
+    assert "partner_fallback" not in model.interface.hints["router"]  # nothing fell back
     assert server.state.object_info_hits == 0
 
 

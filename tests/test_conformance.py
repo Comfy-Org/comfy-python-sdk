@@ -46,6 +46,23 @@ def test_every_case_names_a_known_feature() -> None:
             assert case["feature"] in known, case["id"]
 
 
+def test_every_feature_with_a_suite_has_a_case_there() -> None:
+    features = json.loads((ROOT / "conformance" / "features.json").read_text(encoding="utf-8"))
+    for feature in features["features"]:
+        suite = feature.get("suite")
+        if suite is None:
+            continue
+        cases = json.loads((ROOT / "conformance" / "cases" / f"{suite}.json").read_text("utf-8"))
+        tagged = [c for c in cases["cases"] if c["feature"] == feature["id"]]
+        assert tagged, f"{feature['id']} names suite {suite!r} but no case there proves it"
+
+
+def test_every_expect_is_ok_or_error() -> None:
+    for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
+        for case in json.loads(path.read_text(encoding="utf-8"))["cases"]:
+            assert list(case["expect"]) in (["ok"], ["error"]), case["id"]
+
+
 def test_case_ids_are_unique() -> None:
     seen: set[str] = set()
     for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
@@ -63,3 +80,23 @@ def test_to_manifest_round_trips_every_workflow() -> None:
         assert back.outputs == wf.interface.outputs, path.name
         assert back.presets == wf.interface.presets, path.name
         assert [dict(i.hints) for i in back.inputs] == [dict(i.hints) for i in wf.interface.inputs]
+        # hints don't take part in equality, so compare them on their own
+        assert [dict(o.hints) for o in back.outputs] == [
+            dict(o.hints) for o in wf.interface.outputs
+        ], path.name
+        assert dict(back.hints) == dict(wf.interface.hints), path.name
+
+
+def test_host_hints_survive_the_round_trip_at_every_level() -> None:
+    graph = {"9": {"class_type": "SaveImage", "inputs": {"images": ["8", 0]}}}
+    manifest = {
+        "version": 1,
+        "inputs": [],
+        "outputs": [{"name": "image", "node_id": "9", "kind": "Image",
+                     "hints": {"blender": {"colorspace": "Non-Color"}}}],
+        "hints": {"unreal": {"group": "Starter"}},
+    }  # fmt: skip
+    first = WorkflowInterface.from_manifest(manifest, graph)
+    back = WorkflowInterface.from_manifest(json.loads(json.dumps(first.to_manifest())), graph)
+    assert dict(back.outputs[0].hints) == {"blender": {"colorspace": "Non-Color"}}
+    assert dict(back.hints) == {"unreal": {"group": "Starter"}}

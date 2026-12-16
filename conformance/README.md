@@ -35,15 +35,17 @@ the SDK's actual behavior. `features.json` and this README are hand-written.
 | `cases/model.json` | Router model schema to interface, setting values, request body |
 
 `conformance_version` changes only when a case file's shape changes. New
-cases don't change it.
+cases don't change it. Version 2 gave every case the same `expect` shape;
+version 1 wrote some successes bare.
 
 ## Case shapes
 
 Every case has an `id`, the `feature` it proves, its input, and `expect`.
-Where an operation can fail, `expect` is either `{"ok": <value>}` or
-`{"error": {"code": ..., "path": ...}}`. `code` is the SDK error code
-(`invalid_interface`, `unknown_input`, `invalid_input_value`); `path`, when
-present, names the manifest field at fault.
+`expect` is always one of two shapes: `{"ok": <value>}` for a success, or
+`{"error": {"code": ..., "path": ...}}` for a failure. `code` is the SDK
+error code (`invalid_interface`, `unknown_input`, `invalid_input_value`);
+`path`, when present, names the manifest field at fault. The sections below
+describe the `ok` value.
 
 ### interface
 
@@ -54,9 +56,12 @@ unchanged; a host never gets a top-level manifest key of its own. The
 `manifest`, are ignored and the interface is detected instead.
 
 Input: `workflow` (a path under `workflows/`) or `document` (inline JSON).
-Load it as a workflow file. `expect` is `{"origin", "manifest"}`, where
-`manifest` is the resolved interface written as a `comfy_interface` version 1
-manifest (Python: `WorkflowInterface.to_manifest()`), or an error.
+Load it as a workflow file: a wrapper's `comfy_interface` wins over its
+`linearData`, and a bare graph is detected. `ok` is `{"origin", "manifest"}`,
+where `manifest` is the resolved interface written as a `comfy_interface`
+version 1 manifest (Python: `WorkflowInterface.to_manifest()`). The
+`to_manifest_*` cases feed such a written manifest back in and expect it
+unchanged.
 
 ### bind
 
@@ -66,27 +71,38 @@ Input: `workflow` plus one of:
   then reports, after coercion.
 - `preset`: apply a preset. `ok` holds every value set.
 - `values` with no `set`: set them all, then materialize with no file
-  upload. `expect` is `{"graph", "inputs"}`: the graph with values written in,
+  upload. `ok` is `{"graph", "inputs"}`: the graph with values written in,
   and the value used for each input. Every seed and file input is fixed in
-  `values`, so the result is deterministic.
+  `values`, so the result is deterministic. Materializing must leave the
+  bound graph as it was: a runner snapshots it first and checks it is
+  unchanged afterwards.
+
+The value an input runs with is, in order: the value set by name; an edit
+made to the graph itself; the manifest's `default`; the value saved in the
+graph. The `manifest_default_over_graph` cases check the third over the
+fourth.
 
 ### model
 
 Input: `schema` (a path under `models/`), plus one of:
 
-- nothing else: `expect` is `{"origin", "manifest"}`, the interface read
+- nothing else: `ok` is `{"origin", "manifest"}`, the interface read
   from the schema (origin `model_schema`). Router details are under
-  `hints.router`; schema rules an interface field can't hold travel as input
-  hints: `excluded` (values a `not: {enum}` rules out), and `choices` with
-  `pattern` (a named choice or a free-form string, from `anyOf`).
+  `hints.router`, including `required_objects`, which every body carries
+  (empty if no child is set). Schema rules an interface field can't hold
+  travel as input hints: `excluded` (values a `not: {enum}` rules out),
+  `choices` with `pattern` (a named choice or a free-form string, from
+  `anyOf`), and `max_length`. A model input has no graph node, so its
+  `node_id` is `""`; a model manifest describes a model, and isn't loaded
+  back as a workflow manifest.
 - `set: {"name", "value"}`: as in bind, with those hints enforced.
-- `values`: set them all and build the request body. `expect` is
+- `values`: set them all and build the request body. `ok` is
   `{"body", "inputs"}`: the native body to send to Router and the value used
   for each input. Seeds are fixed in `values`.
 
 ### provenance
 
-Input: `workflow` (hash its graph) or `graph` (inline). `expect.sha256` is
+Input: `workflow` (hash its graph) or `graph` (inline). `ok.sha256` is
 the digest. Edge cases also give `canonical_json`, the exact UTF-8 string
 that was hashed: keys sorted, no spaces, non-ASCII characters written as is.
 

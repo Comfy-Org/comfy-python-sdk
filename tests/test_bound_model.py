@@ -297,7 +297,7 @@ def test_models_need_a_router_session_and_workflows_refuse_it(server: Any) -> No
             cloud.run(model)
         with pytest.raises(ValueError, match="Router session"):
             cloud.bind_model("bfl/flux-2-pro")
-    wf = BoundWorkflow.from_file("tests/fixtures/interface/txt2img_api.json")
+    wf = BoundWorkflow.from_file(Path(__file__).parent / "fixtures/interface/txt2img_api.json")
     with Session(_router(server)) as router, pytest.raises(ValueError, match="bind_model"):
         router.run(wf)
 

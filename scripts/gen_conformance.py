@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from comfy_sdk.exceptions import ComfyError
-from comfy_sdk.integrations import BoundModel, BoundWorkflow
+from comfy_sdk.integrations import BoundModel, BoundWorkflow, WorkflowInterface
 from comfy_sdk.integrations.provenance import _json_safe, graph_sha256
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,7 +34,7 @@ PILOT = ROOT / "tests" / "fixtures" / "conformance"
 ROUTER = ROOT / "tests" / "fixtures" / "router"
 
 #: Bumped when a case file's shape changes, not when cases are added.
-CONFORMANCE_VERSION = 1
+CONFORMANCE_VERSION = 2
 
 # Small graphs get the full bind suite; template graphs are interface-only.
 BIND_WORKFLOWS = (
@@ -93,7 +93,7 @@ def _interface_cases(sources: dict[str, Path]) -> list[dict[str, Any]]:
                 "id": f"interface/{Path(name).stem}",
                 "feature": feature,
                 "workflow": f"workflows/{name}",
-                "expect": {"origin": wf.interface.origin, "manifest": wf.interface.to_manifest()},
+                "expect": _outcome(lambda wf=wf: _summary(wf.interface)),
             }
         )
     cases += _invalid_manifest_cases()
@@ -177,11 +177,66 @@ def _invalid_manifest_cases() -> list[dict[str, Any]]:
                 "expect": _outcome(lambda doc=doc: _resolved(doc)),
             }
         )
+    cases += _linear_data_cases(graph)
+    cases += _to_manifest_cases()
+    return cases
+
+
+def _linear_data_cases(graph: dict[str, Any]) -> list[dict[str, Any]]:
+    """App Mode's picks in both input shapes, with entries a reader must skip."""
+    variants = {
+        "linear_data_pairs_and_objects": {
+            "inputs": [["1", "text"], {"nodeId": 1, "widgetName": "clip"}, {"node_id": "9"}],
+            "outputs": [9, "1", True],
+        },
+        "linear_data_inputs_only": {"inputs": [[1, "text"]]},
+        "linear_data_beside_a_manifest": None,  # comfy_interface wins
+    }
+    cases = []
+    for name, linear in variants.items():
+        doc: dict[str, Any] = {"prompt": graph}
+        if linear is None:
+            doc["linearData"] = {"inputs": [["1", "text"]], "outputs": []}
+            doc["comfy_interface"] = {
+                "version": 1,
+                "inputs": [{"name": "prompt", "node_id": "1", "input": "text", "type": "Text"}],
+                "outputs": [{"name": "image", "node_id": "9", "kind": "Image"}],
+            }
+        else:
+            doc["linearData"] = linear
+        cases.append(
+            {
+                "id": f"interface/{name}",
+                "feature": "interface.linear_data" if linear is not None else "interface.manifest",
+                "document": doc,
+                "expect": _outcome(lambda doc=doc: _resolved(doc)),
+            }
+        )
+    return cases
+
+
+def _to_manifest_cases() -> list[dict[str, Any]]:
+    """A detected interface written out with to_manifest() reads back unchanged."""
+    cases = []
+    for name in ("txt2img_api.json", "seamless_texture.json"):
+        wf = BoundWorkflow.from_file(_workflow_sources()[name])
+        doc = {"comfy_interface": wf.interface.to_manifest(), "prompt": wf.workflow.json}
+        cases.append(
+            {
+                "id": f"interface/to_manifest_{Path(name).stem}",
+                "feature": "interface.to_manifest",
+                "document": doc,
+                "expect": _outcome(lambda doc=doc: _resolved(doc)),
+            }
+        )
     return cases
 
 
 def _resolved(doc: dict[str, Any]) -> dict[str, Any]:
-    interface = BoundWorkflow.from_json(doc).interface
+    return _summary(BoundWorkflow.from_json(doc).interface)
+
+
+def _summary(interface: WorkflowInterface) -> dict[str, Any]:
     return {"origin": interface.origin, "manifest": interface.to_manifest()}
 
 
@@ -271,7 +326,7 @@ def _materialize_case(name: str, path: Path) -> dict[str, Any]:
         "feature": "bind.materialize",
         "workflow": f"workflows/{name}",
         "values": values,
-        "expect": {"graph": run.workflow.json, "inputs": _json_safe(run.inputs)},
+        "expect": {"ok": {"graph": run.workflow.json, "inputs": _json_safe(run.inputs)}},
     }
 
 
@@ -316,10 +371,10 @@ def _provenance_cases(sources: dict[str, Path]) -> list[dict[str, Any]]:
         case: dict[str, Any] = {"id": f"provenance/{key}", "feature": "provenance.graph_sha256"}
         if key.startswith("edge_"):
             case["graph"] = graph
-            case["expect"] = {"canonical_json": canonical, "sha256": graph_sha256(graph)}
+            case["expect"] = {"ok": {"canonical_json": canonical, "sha256": graph_sha256(graph)}}
         else:
             case["workflow"] = f"workflows/{key}.json"
-            case["expect"] = {"sha256": graph_sha256(graph)}
+            case["expect"] = {"ok": {"sha256": graph_sha256(graph)}}
         cases.append(case)
     return cases
 
@@ -361,7 +416,7 @@ def _model_cases() -> list[dict[str, Any]]:
                 "id": f"model/{stem}/interface",
                 "feature": "router.model_interface",
                 "schema": ref,
-                "expect": {"origin": interface.origin, "manifest": interface.to_manifest()},
+                "expect": _outcome(lambda interface=interface: _summary(interface)),
             }
         )
         for name, value in _MODEL_PROBES.get(stem, []):
@@ -391,7 +446,7 @@ def _model_cases() -> list[dict[str, Any]]:
                     "feature": "router.model_body",
                     "schema": ref,
                     "values": values,
-                    "expect": {"body": body, "inputs": _json_safe(used)},
+                    "expect": {"ok": {"body": body, "inputs": _json_safe(used)}},
                 }
             )
     return cases

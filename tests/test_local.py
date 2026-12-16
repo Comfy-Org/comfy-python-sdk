@@ -113,11 +113,15 @@ def test_desktop_candidates_order_and_filters(tmp_path: Path) -> None:
         locks={
             "port-8188.json": {"pid": os.getpid(), "installationName": "ComfyUI"},
             "port-9999.json": {"pid": 2**22 + 12345},  # no such process
+            "port-9998.json": {"pid": 2**100},  # out of range: malformed, skipped
             "notes.txt": {},
         },
     )
+    # Windows has no safe liveness probe, so a lock with any valid pid counts there.
+    stale = ["http://127.0.0.1:9999"] if sys.platform.startswith("win") else []
     assert desktop_candidates(root) == [
         "http://127.0.0.1:8188",
+        *stale,
         "http://127.0.0.1:8001",
         "http://127.0.0.1:8002",
         "https://gpu.example.invalid",
@@ -133,11 +137,33 @@ def test_desktop_candidates_tolerate_missing_or_odd_files(tmp_path: Path, instal
 
 def test_desktop_data_dir_per_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(local_mod.sys, "platform", "linux")
-    monkeypatch.setenv("XDG_CONFIG_HOME", "/xdg")
-    assert local_mod.desktop_data_dir() == Path("/xdg/Comfy Desktop")
+    monkeypatch.setenv("XDG_DATA_HOME", "/xdg-data")
+    monkeypatch.setenv("XDG_STATE_HOME", "/xdg-state")
+    assert local_mod.desktop_data_dir() == Path("/xdg-data/comfyui-desktop-2")
+    assert local_mod.desktop_state_dir() == Path("/xdg-state/comfyui-desktop-2")
+    monkeypatch.delenv("XDG_DATA_HOME")
+    monkeypatch.delenv("XDG_STATE_HOME")
+    assert local_mod.desktop_data_dir() == Path.home() / ".local/share/comfyui-desktop-2"
+    assert local_mod.desktop_state_dir() == Path.home() / ".local/state/comfyui-desktop-2"
     monkeypatch.setattr(local_mod.sys, "platform", "win32")
     monkeypatch.setenv("APPDATA", "C:/Users/a/AppData/Roaming")
     assert local_mod.desktop_data_dir() == Path("C:/Users/a/AppData/Roaming/Comfy Desktop")
+    assert local_mod.desktop_state_dir() == local_mod.desktop_data_dir()
+
+
+def test_linux_reads_installs_and_locks_from_their_own_folders(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(local_mod.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    data = tmp_path / "data" / "comfyui-desktop-2"
+    locks = tmp_path / "state" / "comfyui-desktop-2" / "port-locks"
+    data.mkdir(parents=True)
+    locks.mkdir(parents=True)
+    (data / "installations.json").write_text(json.dumps([{"launchArgs": "--port 8001"}]))
+    (locks / "port-8123.json").write_text(json.dumps({"pid": os.getpid()}))
+    assert desktop_candidates() == ["http://127.0.0.1:8123", "http://127.0.0.1:8001"]
 
 
 # --- discovery ------------------------------------------------------------------

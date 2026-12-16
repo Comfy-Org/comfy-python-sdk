@@ -21,12 +21,19 @@ and values it ran with, so a result can be read by its interface name
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import aclosing
 from typing import Any, Generic, TypeVar, overload
 
 import httpx
 
 from .. import _core
-from ..client import COMFY_CLOUD_BASE_URL, COMFY_ROUTER_BASE_URL, AsyncComfy, Comfy
+from ..client import (
+    COMFY_CLOUD_BASE_URL,
+    COMFY_ROUTER_BASE_URL,
+    AsyncComfy,
+    Comfy,
+    _resolve_router_base_url,
+)
 from ..events import Event
 from ..jobs import AsyncJob, Job
 from ..models import AsyncModels, Models
@@ -64,7 +71,25 @@ def _target(backend: Backend) -> dict[str, Any]:
             "api_key": key,
             "router_base_url": backend.base_url,
         }
-    return {"base_url": backend.base_url, "api_key": key, "project_id": backend.project_id}
+    return {
+        "base_url": backend.base_url,
+        "api_key": key,
+        "project_id": backend.project_id,
+        "router_base_url": _workflow_router_url(),
+    }
+
+
+def _workflow_router_url() -> str:
+    """The Router URL for a workflow profile's client (its ``session.models``).
+
+    The environment's, as ``Comfy()`` reads it, but a malformed value there
+    doesn't stop a session whose own target is a workflow backend: it falls
+    back to the standard Router.
+    """
+    try:
+        return _resolve_router_base_url()
+    except ValueError:
+        return COMFY_ROUTER_BASE_URL
 
 
 def _conn(backend: Backend | None, client: Comfy | AsyncComfy) -> _Conn:
@@ -223,7 +248,10 @@ class _Named(Generic[_O]):
             # The graph holds the uploaded asset handle; record its id beside the path.
             handle = graph.get(field.node_id, {}).get("inputs", {}).get(field.input)
             if hasattr(handle, "file_path") and hasattr(handle, "id"):
-                inputs[field.name] = {"file_path": handle.file_path, "asset_id": handle.id}
+                # Keep the path the caller gave: the handle holds only its basename.
+                given = inputs[field.name]
+                path = given if isinstance(given, str) and given else handle.file_path
+                inputs[field.name] = {"file_path": path, "asset_id": handle.id}
         return _provenance.build(
             job_id=self.job.id,
             backend_name=self._backend[0],
@@ -384,9 +412,14 @@ class AsyncIntegrationJob(_Named[AsyncOutput]):
         return self
 
     async def events(self) -> AsyncIterator[Event]:
-        """The core job's live events."""
-        async for event in self.job.events():
-            yield event
+        """The core job's live events.
+
+        Closing this iterator (``aclose()``) waits for the core one to close
+        the event stream it holds.
+        """
+        async with aclosing(self.job.events()) as stream:
+            async for event in stream:
+                yield event
 
     def __repr__(self) -> str:
         return f"AsyncIntegrationJob(id={self.id!r}, status={self.status!r})"
@@ -530,6 +563,9 @@ class Session:
         """
         _refuse_router_jobs(self.backend)
         self._check_spend(workflow)
+        # The interface that built the graph goes with the job, even if the
+        # host swaps workflow.interface while the request is in flight.
+        interface = workflow.interface
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = self.client.submit(
             run.workflow,
@@ -539,7 +575,7 @@ class Session:
             project_id=project_id,
         )
         return IntegrationJob(
-            job, workflow.interface, run, backend=self._backend_id,
+            job, interface, run, backend=self._backend_id,
             project_id=self._project(project_id),
         )  # fmt: skip
 
@@ -562,9 +598,8 @@ class Session:
         bound = _from_partner(model, source, catalog)
         if bound is not None:
             return bound
-        return _note_fallback(
-            BoundModel.from_schema(self.client.models.schema(model)), model, catalog
-        )
+        schema_bound = BoundModel.from_schema(self.client.models.schema(model))
+        return _note_fallback(schema_bound, model, catalog) if source == "auto" else schema_bound
 
     def _partner_catalog(self) -> NodeCatalog | None:
         # The client's jobs target is Cloud for a Router backend: its catalog
@@ -610,10 +645,13 @@ class Session:
             return self._run_model(workflow, api_key, timeout)
         _refuse_router_jobs(self.backend)
         self._check_spend(workflow)
+        # The interface that built the graph goes with the job, even if the
+        # host swaps workflow.interface while the request is in flight.
+        interface = workflow.interface
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = self.client.run(run.workflow, api_key=api_key, timeout=timeout, project_id=project_id)
         return IntegrationJob(
-            job, workflow.interface, run, backend=self._backend_id,
+            job, interface, run, backend=self._backend_id,
             project_id=self._project(project_id),
         )  # fmt: skip
 
@@ -749,6 +787,9 @@ class AsyncSession:
         """Materialize ``workflow`` and submit it; returns at once."""
         _refuse_router_jobs(self.backend)
         await self._check_spend(workflow)
+        # The interface that built the graph goes with the job, even if the
+        # host swaps workflow.interface while the request is in flight.
+        interface = workflow.interface
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = await self.client.submit(
             run.workflow,
@@ -758,7 +799,7 @@ class AsyncSession:
             project_id=project_id,
         )
         return AsyncIntegrationJob(
-            job, workflow.interface, run, backend=self._backend_id,
+            job, interface, run, backend=self._backend_id,
             project_id=self._project(project_id),
         )  # fmt: skip
 
@@ -775,7 +816,8 @@ class AsyncSession:
         if bound is not None:
             return bound
         schema = await self.client.models.schema(model)
-        return _note_fallback(BoundModel.from_schema(schema), model, catalog)
+        schema_bound = BoundModel.from_schema(schema)
+        return _note_fallback(schema_bound, model, catalog) if source == "auto" else schema_bound
 
     async def _partner_catalog(self) -> NodeCatalog | None:
         if self._partner_nodes is None:
@@ -816,12 +858,15 @@ class AsyncSession:
             return await self._run_model(workflow, api_key, timeout)
         _refuse_router_jobs(self.backend)
         await self._check_spend(workflow)
+        # The interface that built the graph goes with the job, even if the
+        # host swaps workflow.interface while the request is in flight.
+        interface = workflow.interface
         run = workflow.materialize(file_factory=self.client.assets.from_file)
         job = await self.client.run(
             run.workflow, api_key=api_key, timeout=timeout, project_id=project_id
         )
         return AsyncIntegrationJob(
-            job, workflow.interface, run, backend=self._backend_id,
+            job, interface, run, backend=self._backend_id,
             project_id=self._project(project_id),
         )  # fmt: skip
 

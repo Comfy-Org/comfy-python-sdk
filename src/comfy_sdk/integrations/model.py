@@ -21,8 +21,10 @@ is still available raw, as :attr:`ModelRun.response`.
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
+import logging
 import mimetypes
 import random
 import re
@@ -50,6 +52,7 @@ _MODALITY_KINDS = {
 }
 _MEDIA_WORDS = ("image", "mask", "video", "audio")
 _SEED_MAX = 2**31 - 1
+_log = logging.getLogger("comfy_sdk")
 
 
 # --- reading the schema document -------------------------------------------------
@@ -155,6 +158,9 @@ def _flat_input(name: str, prop: Mapping[str, Any], required: bool) -> Interface
     excluded = prop.get("not", {}).get("enum") if isinstance(prop.get("not"), Mapping) else None
     if isinstance(excluded, list) and excluded:
         hints["excluded"] = list(excluded)  # e.g. duration: -1..45 but not 0 or 1
+    max_length = prop.get("maxLength")
+    if isinstance(max_length, int) and not isinstance(max_length, bool):
+        hints["max_length"] = max_length  # e.g. a 25,000-character prompt cap
     variants = prop.get("anyOf") or prop.get("oneOf")
     if kind in (None, "string") and isinstance(variants, list):
         # A named choice or a free form, e.g. imageSize: "1K" ... or "1536x1024".
@@ -213,15 +219,17 @@ def _is_router_filled(name: str, prop: Mapping[str, Any]) -> bool:
 
 def _flat_inputs(
     doc: Mapping[str, Any], schema: Mapping[str, Any]
-) -> tuple[list[InterfaceInput], list[str]]:
+) -> tuple[list[InterfaceInput], list[str], list[str]]:
     """One input per scalar property; objects one level deep are opened.
 
     ``{"input": {"prompt": ...}, "parameters": {"duration": ...}}`` gives
     ``prompt`` and ``duration``, sent back under their own paths. A leaf
-    name used twice gets its parent's name as a prefix.
+    name used twice gets its parent's name as a prefix. Also returns the
+    required objects, which every request body carries.
     """
     found: list[InterfaceInput] = []
     skipped: list[str] = []
+    required_objects: list[str] = []
     top_required = set(schema.get("required", ()))
     for name, raw in schema.get("properties", {}).items():
         prop = _resolve(doc, raw)
@@ -229,6 +237,8 @@ def _flat_inputs(
             continue
         children = prop.get("properties") if prop.get("type", "object") == "object" else None
         if isinstance(children, Mapping) and children:
+            if name in top_required:
+                required_objects.append(str(name))  # sent as {} when no child is set
             # Required inside only counts when the object itself is required.
             inner_required = set(prop.get("required", ())) if name in top_required else set()
             for child, child_raw in children.items():
@@ -248,7 +258,7 @@ def _flat_inputs(
         seen[spec.name] = seen.get(spec.name, 0) + 1
     found = [replace(s, name=s.input.replace(".", "_")) if seen[s.name] > 1 else s for s in found]
     found.sort(key=lambda i: not i.hints.get("required"))  # required first, stable
-    return found, skipped
+    return found, skipped, required_objects
 
 
 def _snake(name: str) -> str:
@@ -307,16 +317,19 @@ def interface_from_model_schema(document: Any) -> WorkflowInterface:
     family = input_family(doc)
     inputs: list[InterfaceInput]
     skipped: list[str]
+    required_objects: list[str] = []
     if family == "gemini":
         inputs, skipped = _gemini_inputs(doc, _request_schema(doc))
     else:
-        inputs, skipped = _flat_inputs(doc, _request_schema(doc))
+        inputs, skipped, required_objects = _flat_inputs(doc, _request_schema(doc))
     hints: dict[str, Any] = {
         "router": {
             "model": _model_id(doc),
             "input_family": family,
             "output_family": output_family(doc),
             "skipped_inputs": skipped,
+            # Objects the schema requires: sent, empty if need be, with every request.
+            "required_objects": required_objects,
             # False when Router forwards any body unchanged: nothing to detect yet.
             "input_schema_authored": doc.get("x-comfy-input-schema-authored", True) is not False,
         }
@@ -449,7 +462,13 @@ def extract_outputs(family: str, response: Any, fallback_kind: str = "File") -> 
                     blob = part["inlineData"]
                     ctype = blob.get("mimeType")
                     kind = _kind_of(ctype)
-                    raw = base64.b64decode(blob.get("data") or "")
+                    try:
+                        raw = base64.b64decode(blob.get("data") or "")
+                    except (binascii.Error, ValueError):
+                        # One bad part must not lose the others or the run; the
+                        # raw response stays on ModelRun.response.
+                        _log.warning("skipped a Gemini inlineData part that isn't valid base64")
+                        continue
                     found.append(ModelOutput(kind.lower(), kind, ctype, data=raw))
                 elif "fileData" in part:
                     ref = part["fileData"]
@@ -492,6 +511,11 @@ def _check_schema_rules(spec: InterfaceInput, value: Any) -> Any:
     if excluded and value in excluded:
         shown = ", ".join(repr(v) for v in excluded)
         raise InvalidInputValue(spec.name, f"{value!r} is not allowed (excluded: {shown})")
+    max_length = spec.hints.get("max_length")
+    if isinstance(max_length, int) and isinstance(value, str) and len(value) > max_length:
+        raise InvalidInputValue(
+            spec.name, f"is {len(value)} characters long; the most allowed is {max_length}"
+        )
     pattern = spec.hints.get("pattern")
     choices = spec.hints.get("choices", ())
     if pattern and isinstance(value, str) and value not in choices:
@@ -500,6 +524,24 @@ def _check_schema_rules(spec: InterfaceInput, value: Any) -> Any:
             also = f" or one of {listed}" if listed else ""
             raise InvalidInputValue(spec.name, f"{value!r} must match {pattern}{also}")
     return value
+
+
+def _gemini_image_part(text: str) -> dict[str, Any]:
+    """A Gemini ``contents`` part for an image: a URL as ``fileData``, else ``inlineData``."""
+    if text.startswith(("http://", "https://")):
+        return {"fileData": {"mimeType": _guess_type(text) or "image/png", "fileUri": text}}
+    if text.startswith("data:"):
+        header, _, data = text.partition(",")
+        if not header.endswith(";base64") or not data:
+            raise InvalidInputValue("image", "a data URI for this model must be base64")
+        mime = header[len("data:") : -len(";base64")] or "image/png"
+        return {"inlineData": {"mimeType": mime, "data": data}}
+    return {
+        "inlineData": {
+            "mimeType": _guess_type(text) or "image/png",
+            "data": _encode_file(text, "base64"),
+        }
+    }
 
 
 class BoundModel:
@@ -539,7 +581,13 @@ class BoundModel:
         checked = {}
         for name, value in values.items():
             spec = self.interface.input(name)
-            checked[spec.name] = _check_schema_rules(spec, self.interface.coerce(spec.name, value))
+            value = self.interface.coerce(spec.name, value)
+            if spec.type == "File" and value is not None and not isinstance(value, (str, PathLike)):
+                raise InvalidInputValue(
+                    spec.name,
+                    "Router models take a file path, a URL or base64 data, not an uploaded asset",
+                )
+            checked[spec.name] = _check_schema_rules(spec, value)
         self._values.update(checked)
 
     def get(self, name: str) -> Any:
@@ -607,7 +655,9 @@ class BoundModel:
             used[spec.name] = value
         if self.input_family == "gemini":
             return self._gemini_body(used), used
-        body: dict[str, Any] = {}
+        body: dict[str, Any] = {
+            name: {} for name in self.interface.hints.get("router", {}).get("required_objects", ())
+        }
         for spec in self.interface.inputs:
             if spec.name in used:
                 value = used[spec.name]
@@ -624,15 +674,7 @@ class BoundModel:
         parts: list[dict[str, Any]] = [{"text": used["prompt"]}]
         image = used.get("image")
         if image is not None:
-            mime = _guess_type(fspath(image)) if isinstance(image, (str, PathLike)) else None
-            parts.append(
-                {
-                    "inlineData": {
-                        "mimeType": mime or "image/png",
-                        "data": _encode_file(image, "base64"),
-                    }
-                }
-            )
+            parts.append(_gemini_image_part(fspath(image)))
         modalities = [o.kind.upper() for o in self.interface.outputs if o.kind in ("Image", "Text")]
         config: dict[str, Any] = {
             "responseModalities": ["IMAGE"] if "IMAGE" in modalities else ["TEXT"]

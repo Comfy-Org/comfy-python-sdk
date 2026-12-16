@@ -71,23 +71,44 @@ class LocalInstall:
 # --- Comfy Desktop ---------------------------------------------------------
 
 
+#: Comfy Desktop's folder name on Linux, where it follows the XDG layout.
+DESKTOP_XDG_NAME = "comfyui-desktop-2"
+
+
 def desktop_data_dir() -> Path:
-    """Where Comfy Desktop keeps its settings on this platform."""
+    """Where Comfy Desktop keeps ``installations.json`` on this platform.
+
+    On Linux that is ``$XDG_DATA_HOME/comfyui-desktop-2``; elsewhere it is the
+    app's own settings folder, which also holds its port locks.
+    """
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / DESKTOP_DIR_NAME
     if sys.platform.startswith("win"):
         appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
         return Path(appdata) / DESKTOP_DIR_NAME
-    config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(config) / DESKTOP_DIR_NAME
+    data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(data) / DESKTOP_XDG_NAME
+
+
+def desktop_state_dir() -> Path:
+    """Where Comfy Desktop keeps ``port-locks/``: ``$XDG_STATE_HOME`` on Linux."""
+    if sys.platform == "darwin" or sys.platform.startswith("win"):
+        return desktop_data_dir()
+    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(state) / DESKTOP_XDG_NAME
 
 
 _PORT_ARG = re.compile(r"--port(?:=|\s+)(\d+)")
 _LOCK_NAME = re.compile(r"^port-(\d+)\.json$")
 
 
+#: The largest process id any supported OS hands out; above it, os.kill
+#: raises OverflowError instead of answering.
+_PID_MAX = 2**31 - 1
+
+
 def _pid_alive(pid: Any) -> bool:
-    if not isinstance(pid, int) or pid <= 0:
+    if not isinstance(pid, int) or isinstance(pid, bool) or not 0 < pid <= _PID_MAX:
         return False
     if sys.platform.startswith("win"):
         # os.kill(pid, 0) terminates the process on Windows; don't probe there,
@@ -110,12 +131,15 @@ def desktop_candidates(data_dir: str | os.PathLike[str] | None = None) -> list[s
     Reads ``port-locks/port-<N>.json`` (the port a running build holds, with
     its process id) and then ``installations.json`` (``--port`` in each local
     build's launch arguments, and any remote URL that is not Comfy Cloud).
-    Missing or malformed files are skipped.
+    Missing or malformed files are skipped. ``data_dir`` holds both files
+    when given; by default each is read from where Desktop writes it
+    (:func:`desktop_data_dir`, :func:`desktop_state_dir`).
     """
     root = Path(data_dir) if data_dir is not None else desktop_data_dir()
+    state = Path(data_dir) if data_dir is not None else desktop_state_dir()
     urls: list[str] = []
 
-    locks = root / "port-locks"
+    locks = state / "port-locks"
     if locks.is_dir():
         for lock in sorted(locks.iterdir()):
             match = _LOCK_NAME.match(lock.name)
@@ -433,34 +457,32 @@ def start_proxy(
     argv += ["--host", _LOOPBACK, "--port", str(port)]
     if token:
         argv += ["--token", token]
-    log = tempfile.TemporaryFile()
     # stdout carries only the startup banner; stderr is kept to explain a
-    # failed start, in an unlinked temp file the OS removes on exit.
-    process = subprocess.Popen(
-        argv,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=log,
-        env=_child_env() if command is None else None,
-    )
-    proxy = ProxyProcess(url, comfyui_url, process=process, token=token)
+    # failed start, in an unlinked temp file closed on every way out.
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+            env=_child_env() if command is None else None,
+        )
+        proxy = ProxyProcess(url, comfyui_url, process=process, token=token)
 
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            log.seek(0)
-            tail = log.read()[-800:].decode("utf-8", "replace").strip()
-            proxy.stop()
-            raise ProxyError(
-                f"comfy-api-proxy exited with code {process.returncode}"
-                + (f": {tail}" if tail else "")
-            )
-        if probe_proxy(url, timeout=0.5) is not None:
-            log.close()
-            return proxy
-        time.sleep(0.2)
-    proxy.stop()
-    log.close()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                log.seek(0)
+                tail = log.read()[-800:].decode("utf-8", "replace").strip()
+                proxy.stop()
+                raise ProxyError(
+                    f"comfy-api-proxy exited with code {process.returncode}"
+                    + (f": {tail}" if tail else "")
+                )
+            if probe_proxy(url, timeout=0.5) is not None:
+                return proxy
+            time.sleep(0.2)
+        proxy.stop()
     raise ProxyError(f"comfy-api-proxy did not answer on {url} within {timeout}s")
 
 
@@ -470,6 +492,7 @@ __all__ = [
     "ProxyProcess",
     "desktop_candidates",
     "desktop_data_dir",
+    "desktop_state_dir",
     "discover_local",
     "probe_comfyui",
     "probe_proxy",

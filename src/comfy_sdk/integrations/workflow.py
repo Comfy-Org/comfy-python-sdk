@@ -27,7 +27,7 @@ from typing import Any
 
 from ..workflows import Workflow
 from .errors import InvalidInterface
-from .interface import MANIFEST_KEY, InterfaceInput, WorkflowInterface
+from .interface import LINEAR_DATA_KEY, MANIFEST_KEY, InterfaceInput, WorkflowInterface
 
 #: Seeds are drawn below 2**53 so they survive a round trip through any JSON
 #: parser, including JavaScript's, without losing precision.
@@ -114,9 +114,8 @@ class BoundWorkflow:
             graph = data["prompt"]
             if not isinstance(graph, Mapping) or _is_canvas(graph):
                 raise InvalidInterface("the wrapper's 'prompt' must be an API-format graph")
-            extra: dict[str, Any] = {}
-            if MANIFEST_KEY in data:
-                extra[MANIFEST_KEY] = data[MANIFEST_KEY]
+            # resolve() gives comfy_interface precedence over linearData.
+            extra = {k: data[k] for k in (MANIFEST_KEY, LINEAR_DATA_KEY) if k in data}
             graph = _copy_graph(graph)
         else:
             graph, extra = _copy_graph(data), {}
@@ -240,11 +239,20 @@ class BoundWorkflow:
         """What stops this workflow from running as its interface describes.
 
         Each entry is one sentence: an interface entry that points at a node
-        or widget the graph lacks, or a ``File`` input with no value.
+        or widget the graph lacks, two inputs that point at the same widget,
+        or a ``File`` input with no value.
         """
         found: list[str] = []
         graph = self.workflow.json
+        targets: dict[tuple[str, str], str] = {}
         for spec in self.interface.inputs:
+            first = targets.setdefault((spec.node_id, spec.input), spec.name)
+            if first != spec.name:
+                # Both would write the same widget, and only the last write would run.
+                found.append(
+                    f"inputs {first!r} and {spec.name!r} both point at widget "
+                    f"{spec.input!r} of node {spec.node_id}"
+                )
             node = graph.get(spec.node_id)
             if not isinstance(node, Mapping):
                 found.append(f"input {spec.name!r} points at node {spec.node_id}, not in the graph")
