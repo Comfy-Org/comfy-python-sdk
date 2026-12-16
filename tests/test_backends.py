@@ -203,3 +203,36 @@ async def test_async_sessions_on_two_backends(server, second_server) -> None:
     assert second_server.state.last_auth_header == "Bearer key-two"
     async with AsyncComfy() as client:
         assert AsyncSession(client).backend is None
+
+
+# --- credentials stay where they belong -----------------------------------------------
+
+
+def test_a_local_profile_never_reads_the_shared_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COMFY_API_KEY", "cloud-key")
+    built = Backend(name="local", kind="local", base_url="http://127.0.0.1:8189")
+    assert built.api_key_env is None and built.resolve_key() is None
+    with_token = Backend(name="local", kind="local", base_url="http://127.0.0.1:8189", api_key="t")
+    assert with_token.resolve_key() == "t"
+    monkeypatch.setenv("MY_PROXY_TOKEN", "p")
+    own_env = Backend(
+        name="local", kind="local", base_url="http://127.0.0.1:8189", api_key_env="MY_PROXY_TOKEN"
+    )
+    assert own_env.resolve_key() == "p"
+
+
+def test_a_url_with_credentials_is_refused() -> None:
+    with pytest.raises(ValueError, match="user name or password") as err:
+        Backend.deployment("https://me:s3cret@deploy.example.com")
+    assert "s3cret" not in str(err.value)
+
+
+def test_a_disabled_key_source_survives_a_save(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COMFY_API_KEY", "cloud-key")
+    profile = Backend.deployment("https://deploy.example.com", api_key_env=None, name="d")
+    data = profile.to_dict()
+    assert data["api_key_env"] == ""
+    loaded = Backend.from_dict("d", data)
+    assert loaded.api_key_env is None
+    with pytest.raises(MissingApiKey):
+        loaded.resolve_key()

@@ -25,13 +25,14 @@ from typing import Any, Generic, TypeVar, overload
 
 import httpx
 
-from ..client import COMFY_CLOUD_BASE_URL, AsyncComfy, Comfy
+from .. import _core
+from ..client import COMFY_CLOUD_BASE_URL, COMFY_ROUTER_BASE_URL, AsyncComfy, Comfy
 from ..events import Event
 from ..jobs import AsyncJob, Job
 from ..models import AsyncModels, Models
 from ..outputs import AsyncOutput, Output
 from . import provenance as _provenance
-from ._catalog import NodeCatalog, is_loopback
+from ._catalog import NodeCatalog, graph_classes, is_loopback
 from .backends import Backend
 from .errors import SpendNotAllowed
 from .interface import WorkflowInterface
@@ -81,6 +82,29 @@ def _conn(backend: Backend | None, client: Comfy | AsyncComfy) -> _Conn:
 _UNCHECKED = "couldn't read the backend's node list to check for Partner Nodes"
 
 
+def _sent_graph(graph: Mapping[str, Any]) -> Any:
+    """The graph as the job request carried it: each uploaded file as its ``core/ASSET`` ref.
+
+    The client swaps every asset handle for that reference at submit
+    (``Comfy._materialize``); this rebuilds the same graph with the same
+    helpers, so ``graph_sha256`` names what the backend received.
+    """
+    handles = _core.find_asset_handles(graph)
+    if not handles or any(h.id is None for h in handles):
+        return graph
+    refs = {
+        id(h): _core.asset_reference(h.id, hash=h._hash, file_path=h._file_path) for h in handles
+    }
+    return _core.substitute_asset_handles(graph, refs)
+
+
+def _unclassified(classes: list[str]) -> str:
+    return (
+        "the backend's node list has no " + ", ".join(classes) + ", so it can't be checked "
+        "for Partner Nodes"
+    )
+
+
 def _refuse_router_jobs(backend: Backend | None) -> None:
     if backend is not None and backend.kind == "router":
         raise ValueError(
@@ -121,6 +145,29 @@ def _from_partner(model: str, source: str, catalog: NodeCatalog | None) -> Bound
             )
         return None
     return BoundModel(model, interface_from_partner_node(node_def, binding), binding=binding)
+
+
+def _reads_partner_catalog(backend: Backend | None, model: str, source: str) -> bool:
+    """Whether :meth:`Session.bind_model` should read Cloud's node catalog.
+
+    The catalog is read with the session's Router key. A Router profile with
+    a custom URL may hold a credential that isn't meant for Cloud, so that
+    key is never sent there. A session built from a client uses the client's
+    own key, which its owner chose for both.
+    """
+    if model not in BINDINGS or source == "schema":
+        return False
+    custom = (
+        backend is not None
+        and backend.kind == "router"
+        and backend.base_url.rstrip("/") != COMFY_ROUTER_BASE_URL.rstrip("/")
+    )
+    if custom and source == "partner_node":
+        raise LookupError(
+            f"Partner Node bindings read Comfy Cloud's node catalog, which this custom "
+            f"Router profile's key isn't sent to; bind {model} with source='schema'"
+        )
+    return not custom
 
 
 def _note_fallback(bound: BoundModel, model: str, catalog: NodeCatalog | None) -> BoundModel:
@@ -182,7 +229,7 @@ class _Named(Generic[_O]):
             backend_name=self._backend[0],
             backend_kind=self._backend[1],
             project_id=self.project_id,
-            graph=graph,
+            graph=_sent_graph(graph),
             inputs=inputs,
             created_at=created_at,
             output=output,
@@ -373,6 +420,9 @@ class Session:
         #: :class:`SpendNotAllowed` for a workflow with Partner Nodes.
         self.allow_spend = allow_spend
         self._catalog: NodeCatalog | None = None
+        #: Bumped as each catalog fetch starts; a fetch commits its result
+        #: only if no later fetch has started, so results never land out of order.
+        self._catalog_fetches = 0
         self._partner_nodes: NodeCatalog | None = None
         #: The profile this session serves; ``None`` when built from a client.
         self.backend: Backend | None
@@ -417,8 +467,19 @@ class Session:
         """The backend's node list, read once and kept; ``None`` if it can't be read."""
         _refuse_router_jobs(self.backend)
         if self._catalog is None or refresh:
-            self._catalog = fetch_catalog(self._conn) or self._catalog
+            fetch = self._start_fetch()
+            self._commit(fetch, fetch_catalog(self._conn))
         return self._catalog
+
+    def _start_fetch(self) -> int:
+        self._catalog_fetches += 1
+        return self._catalog_fetches
+
+    def _commit(self, fetch: int, catalog: NodeCatalog | None) -> None:
+        # A fetch that fails replaces the old list with None: stale evidence
+        # must not pass the spend guard. An empty catalog is a real answer.
+        if fetch == self._catalog_fetches:
+            self._catalog = catalog
 
     def preflight(self, workflow: BoundWorkflow, *, refresh: bool = False) -> Preflight:
         """Check ``workflow`` against this backend without running anything.
@@ -427,8 +488,11 @@ class Session:
         session already read it (``refresh=True`` reads it again).
         """
         _refuse_router_jobs(self.backend)
-        result, catalog = run_preflight(self._conn, workflow, None if refresh else self._catalog)
-        self._catalog = catalog or self._catalog
+        known = None if refresh else self._catalog
+        fetch = self._start_fetch() if known is None else None
+        result, catalog = run_preflight(self._conn, workflow, known)
+        if fetch is not None:  # publish only a catalog this call read
+            self._commit(fetch, catalog)
         return result
 
     def _check_spend(self, workflow: BoundWorkflow) -> None:
@@ -436,9 +500,15 @@ class Session:
             return
         if self._conn.kind in CHARGING_KINDS:
             raise SpendNotAllowed(reason=f"runs on {self._conn.label} spend Comfy Credits")
+        classes = graph_classes(workflow.workflow.json)
         catalog = self.catalog()
+        if catalog is not None and catalog.missing(classes):
+            catalog = self.catalog(refresh=True)  # the backend may have gained a node
         if catalog is None:
             raise SpendNotAllowed(reason=_UNCHECKED)
+        unknown = catalog.missing(classes)
+        if unknown:
+            raise SpendNotAllowed(reason=_unclassified(list(unknown)))
         partners = partner_nodes_of(workflow, catalog)
         if partners:
             raise SpendNotAllowed(partners)
@@ -486,7 +556,9 @@ class Session:
         """
         _refuse_non_router_models(self.backend)
         _check_source(source)
-        catalog = self._partner_catalog() if model in BINDINGS and source != "schema" else None
+        catalog = (
+            self._partner_catalog() if _reads_partner_catalog(self.backend, model, source) else None
+        )
         bound = _from_partner(model, source, catalog)
         if bound is not None:
             return bound
@@ -576,6 +648,9 @@ class AsyncSession:
         #: :class:`SpendNotAllowed` for a workflow with Partner Nodes.
         self.allow_spend = allow_spend
         self._catalog: NodeCatalog | None = None
+        #: Bumped as each catalog fetch starts; a fetch commits its result
+        #: only if no later fetch has started, so results never land out of order.
+        self._catalog_fetches = 0
         self._partner_nodes: NodeCatalog | None = None
         #: The profile this session serves; ``None`` when built from a client.
         self.backend: Backend | None
@@ -620,18 +695,28 @@ class AsyncSession:
         """The backend's node list, read once and kept; ``None`` if it can't be read."""
         _refuse_router_jobs(self.backend)
         if self._catalog is None or refresh:
+            fetch = self._start_fetch()
             async with httpx.AsyncClient() as http:
                 found = await afetch_catalog(self._conn, http)
-            self._catalog = found or self._catalog
+            self._commit(fetch, found)
         return self._catalog
+
+    def _start_fetch(self) -> int:
+        self._catalog_fetches += 1
+        return self._catalog_fetches
+
+    def _commit(self, fetch: int, catalog: NodeCatalog | None) -> None:
+        if fetch == self._catalog_fetches:
+            self._catalog = catalog
 
     async def preflight(self, workflow: BoundWorkflow, *, refresh: bool = False) -> Preflight:
         """Check ``workflow`` against this backend without running anything."""
         _refuse_router_jobs(self.backend)
-        result, catalog = await arun_preflight(
-            self._conn, workflow, None if refresh else self._catalog
-        )
-        self._catalog = catalog or self._catalog
+        known = None if refresh else self._catalog
+        fetch = self._start_fetch() if known is None else None
+        result, catalog = await arun_preflight(self._conn, workflow, known)
+        if fetch is not None:  # publish only a catalog this call read
+            self._commit(fetch, catalog)
         return result
 
     async def _check_spend(self, workflow: BoundWorkflow) -> None:
@@ -639,9 +724,15 @@ class AsyncSession:
             return
         if self._conn.kind in CHARGING_KINDS:
             raise SpendNotAllowed(reason=f"runs on {self._conn.label} spend Comfy Credits")
+        classes = graph_classes(workflow.workflow.json)
         catalog = await self.catalog()
+        if catalog is not None and catalog.missing(classes):
+            catalog = await self.catalog(refresh=True)  # the backend may have gained a node
         if catalog is None:
             raise SpendNotAllowed(reason=_UNCHECKED)
+        unknown = catalog.missing(classes)
+        if unknown:
+            raise SpendNotAllowed(reason=_unclassified(list(unknown)))
         partners = partner_nodes_of(workflow, catalog)
         if partners:
             raise SpendNotAllowed(partners)
@@ -676,7 +767,9 @@ class AsyncSession:
         _refuse_non_router_models(self.backend)
         _check_source(source)
         catalog = (
-            await self._partner_catalog() if model in BINDINGS and source != "schema" else None
+            await self._partner_catalog()
+            if _reads_partner_catalog(self.backend, model, source)
+            else None
         )
         bound = _from_partner(model, source, catalog)
         if bound is not None:

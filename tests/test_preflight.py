@@ -291,3 +291,55 @@ async def test_async_preflight_and_guard(server: Any, local_pair: Any) -> None:
     async with AsyncSession(Backend.local(proxy.url)) as local:
         assert (await local.catalog()) is not None
     assert comfyui.auth == [""]
+
+
+# --- catalog freshness ---------------------------------------------------------------
+
+
+def test_a_failed_refresh_drops_the_old_catalog(server: Any) -> None:
+    server.state.object_info = _catalog()
+    with Session(_local(server), allow_spend=False) as session:
+        assert session.catalog() is not None
+        server.state.object_info = None  # the next read fails
+        assert session.catalog(refresh=True) is None
+        with pytest.raises(SpendNotAllowed, match="couldn't read"):
+            session.run(_wf())
+    assert server.state.last_jobs_body is None
+
+
+def test_an_empty_catalog_replaces_the_old_one(server: Any) -> None:
+    server.state.object_info = _catalog()
+    with Session(_local(server)) as session:
+        session.catalog()
+        server.state.object_info = {}
+        refreshed = session.catalog(refresh=True)
+    assert refreshed is not None and len(refreshed) == 0
+
+
+def test_preflight_keeps_a_catalog_it_did_not_read(server: Any) -> None:
+    server.state.object_info = _catalog()
+    with Session(_local(server)) as session:
+        first = session.catalog()
+        session.preflight(_wf())
+        assert session.catalog() is first
+
+
+def test_guard_rereads_the_catalog_for_an_unknown_node(server: Any) -> None:
+    server.state.object_info = _catalog(partner=False)
+    with Session(_local(server), allow_spend=False) as session:
+        session.catalog()
+        # The backend gains a Partner Node after the session read its list.
+        server.state.object_info = _catalog()
+        with pytest.raises(SpendNotAllowed) as err:
+            session.run(_wf(partner=True))
+    assert err.value.partner_nodes == ("FluxProNode",)
+    assert server.state.object_info_hits == 2
+    assert server.state.last_jobs_body is None
+
+
+def test_guard_refuses_a_node_the_catalog_still_lacks(server: Any) -> None:
+    server.state.object_info = _catalog(partner=False)
+    with Session(_local(server), allow_spend=False) as session:
+        with pytest.raises(SpendNotAllowed, match="has no FluxProNode"):
+            session.run(_wf(partner=True))
+    assert server.state.last_jobs_body is None

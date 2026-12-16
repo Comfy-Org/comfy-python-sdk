@@ -18,7 +18,6 @@ Nothing here does network I/O.
 
 from __future__ import annotations
 
-import copy
 import json
 import random
 from collections.abc import Callable, Mapping
@@ -39,6 +38,19 @@ FileFactory = Callable[[Any], Any]
 
 def _is_canvas(data: Mapping[str, Any]) -> bool:
     return isinstance(data.get("nodes"), list) and "links" in data
+
+
+def _copy_graph(value: Any) -> Any:
+    """A copy of a graph's dicts and lists; anything else is kept as is.
+
+    Not ``copy.deepcopy``: a graph may hold asset handles, which carry a
+    client and a lock and must stay the same objects (they upload once).
+    """
+    if isinstance(value, Mapping):
+        return {k: _copy_graph(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_copy_graph(v) for v in value]
+    return value
 
 
 def _read_json(path: str | PathLike[str]) -> Any:
@@ -73,6 +85,9 @@ class BoundWorkflow:
         self.workflow = workflow
         self.interface = interface
         self._values: dict[str, Any] = {}
+        #: ``(node_id, widget)`` pairs changed with :meth:`set_input`. An edit
+        #: to the graph itself wins over an interface default.
+        self._graph_edits: set[tuple[str, str]] = set()
 
     # -- construction -----------------------------------------------------
 
@@ -102,9 +117,9 @@ class BoundWorkflow:
             extra: dict[str, Any] = {}
             if MANIFEST_KEY in data:
                 extra[MANIFEST_KEY] = data[MANIFEST_KEY]
-            graph = copy.deepcopy(dict(graph))
+            graph = _copy_graph(graph)
         else:
-            graph, extra = copy.deepcopy(dict(data)), {}
+            graph, extra = _copy_graph(data), {}
         return cls(Workflow(graph), _resolve(graph, extra, display_names))
 
     @classmethod
@@ -145,7 +160,7 @@ class BoundWorkflow:
             raise InvalidInterface("the API file is not an API-format graph")
         raw_extra = canvas_data.get("extra")
         extra = dict(raw_extra) if isinstance(raw_extra, Mapping) else {}
-        graph = copy.deepcopy(dict(api_data))
+        graph = _copy_graph(api_data)
         return cls(Workflow(graph), _resolve(graph, extra, display_names))
 
     # -- values -----------------------------------------------------------
@@ -174,9 +189,28 @@ class BoundWorkflow:
         self.update(self.interface.preset(name).values)
 
     def get(self, name: str) -> Any:
-        """The value input ``name`` will run with: the one set, else its default."""
-        spec = self.interface.input(name)
-        return self._values.get(spec.name, spec.default)
+        """The value input ``name`` will run with.
+
+        In order: the value set by name; a value written with
+        :meth:`set_input`; the interface's default (a manifest's ``default``
+        wins over the value saved in the graph); the graph's value. An unset
+        ``Seed`` reports its default here but is drawn at random on each
+        :meth:`materialize`.
+        """
+        return self._effective(self.interface.input(name))
+
+    def _effective(self, spec: InterfaceInput) -> Any:
+        if spec.name in self._values:
+            return self._values[spec.name]
+        in_graph = self._graph_value(spec)
+        if (spec.node_id, spec.input) in self._graph_edits:
+            return in_graph
+        return spec.default if spec.default is not None else in_graph
+
+    def _graph_value(self, spec: InterfaceInput) -> Any:
+        node = self.workflow.json.get(spec.node_id)
+        inputs = node.get("inputs") if isinstance(node, Mapping) else None
+        return inputs.get(spec.input) if isinstance(inputs, Mapping) else None
 
     def reset(self, name: str | None = None) -> None:
         """Forget the value set for ``name`` (or for every input)."""
@@ -193,10 +227,12 @@ class BoundWorkflow:
     def set_input(self, node_id: str, field: str, value: Any) -> None:
         """Set a raw graph input, as :meth:`Workflow.set_input` does.
 
-        For graph edits the interface does not cover. A value set by name for
-        the same widget still wins at :meth:`materialize`.
+        For graph edits the interface does not cover. An edit to a widget an
+        input points at wins over that input's default; a value set by name
+        for the same widget still wins over the edit.
         """
         self.workflow.set_input(node_id, field, value)
+        self._graph_edits.add((str(node_id), field))
 
     # -- checks -----------------------------------------------------------
 
@@ -255,7 +291,7 @@ class BoundWorkflow:
         """
         self.validate()
         draw = rng or random.SystemRandom()
-        graph = copy.deepcopy(self.workflow.json)
+        graph = _copy_graph(self.workflow.json)
         used: dict[str, Any] = {}
         for spec in self.interface.inputs:
             value = self._resolved(spec, draw)
@@ -269,16 +305,16 @@ class BoundWorkflow:
         return Materialized(workflow=Workflow(graph), inputs=used)
 
     def _resolved(self, spec: InterfaceInput, draw: random.Random) -> Any:
-        if spec.name in self._values:
-            value = self._values[spec.name]
-        elif spec.type == "Seed":
+        if (
+            spec.type == "Seed"
+            and spec.name not in self._values
+            and (spec.node_id, spec.input) not in self._graph_edits
+        ):
             # An unset seed is random on every run, whatever the graph held:
             # a fixed seed has to be asked for.
             value = None
         else:
-            value = self.workflow.json[spec.node_id].get("inputs", {}).get(spec.input)
-            if value is None:
-                value = spec.default
+            value = self._effective(spec)
         if spec.type == "Seed" and (value is None or value < 0):
             value = draw.randrange(SEED_LIMIT)
         return value

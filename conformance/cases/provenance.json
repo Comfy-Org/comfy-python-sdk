@@ -74,6 +74,14 @@
    }
   },
   {
+   "id": "provenance/manifest_default_over_graph",
+   "feature": "provenance.graph_sha256",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "expect": {
+    "sha256": "f0fb59ea189bfde32e71e46650b4fd98008fd6f9f9b17337433c3db26d93eb5b"
+   }
+  },
+  {
    "id": "provenance/remove_background_birefnet",
    "feature": "provenance.graph_sha256",
    "workflow": "workflows/remove_background_birefnet.json",

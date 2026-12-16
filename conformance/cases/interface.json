@@ -707,6 +707,61 @@
    }
   },
   {
+   "id": "interface/manifest_default_over_graph",
+   "feature": "interface.manifest",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "expect": {
+    "origin": "comfy_interface",
+    "manifest": {
+     "version": 1,
+     "display_name": "Manifest default over the saved graph",
+     "inputs": [
+      {
+       "name": "prompt",
+       "node_id": "6",
+       "input": "text",
+       "type": "Text",
+       "default": "a lighthouse at dusk"
+      },
+      {
+       "name": "steps",
+       "node_id": "3",
+       "input": "steps",
+       "type": "Int",
+       "default": 30,
+       "min": 1.0,
+       "max": 100.0
+      },
+      {
+       "name": "sampler",
+       "node_id": "3",
+       "input": "sampler_name",
+       "type": "Enum",
+       "default": "dpmpp_2m",
+       "options": [
+        "euler",
+        "dpmpp_2m"
+       ]
+      },
+      {
+       "name": "seed",
+       "node_id": "3",
+       "input": "seed",
+       "type": "Seed",
+       "default": 5
+      }
+     ],
+     "outputs": [
+      {
+       "name": "image",
+       "node_id": "9",
+       "kind": "Image"
+      }
+     ]
+    }
+   }
+  },
+  {
    "id": "interface/remove_background_birefnet",
    "feature": "interface.manifest",
    "workflow": "workflows/remove_background_birefnet.json",

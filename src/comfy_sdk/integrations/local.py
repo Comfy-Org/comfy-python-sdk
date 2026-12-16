@@ -236,14 +236,52 @@ def discover_local(
 
 
 def _same_url(a: str, b: str) -> bool:
-    def norm(url: str) -> tuple[str, str, int | None]:
+    # The path counts: the proxy appends routes to its upstream URL, so
+    # http://host/a and http://host/b can be different ComfyUIs.
+    def norm(url: str) -> tuple[str, str, int | None, str]:
         parts = urlsplit(url.rstrip("/"))
         host = (parts.hostname or "").lower()
         if host in ("localhost", "::1"):
             host = _LOOPBACK
-        return parts.scheme, host, parts.port
+        return parts.scheme, host, parts.port, parts.path.rstrip("/")
 
     return norm(a) == norm(b)
+
+
+#: An authenticated proxy route that is cheap to ask for: an asset id that
+#: doesn't exist answers 404 when the request is let in, 401 when it isn't.
+#: The health check can't tell, because it skips authentication.
+_AUTH_PROBE_PATH = "/api/v2/assets/comfy-sdk-auth-probe"
+
+
+def _lets_in(proxy_url: str, token: str | None, timeout: float = 2.0) -> bool | None:
+    """Whether the proxy accepts a request with ``token`` (``None``: no token).
+
+    ``None`` when the proxy didn't answer.
+    """
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    try:
+        response = httpx.get(proxy_url + _AUTH_PROBE_PATH, headers=headers, timeout=timeout)
+    except httpx.HTTPError:
+        return None
+    return response.status_code != 401
+
+
+def _check_reuse_auth(url: str, port: int, token: str | None) -> None:
+    """Refuse to reuse a proxy whose authentication isn't what was asked for."""
+    open_to_all = _lets_in(url, None)
+    if token:
+        if open_to_all:
+            raise ProxyError(
+                f"the comfy-api-proxy on port {port} accepts requests without a token; "
+                "stop it, or start it again with the token, before using one"
+            )
+        if _lets_in(url, token) is False:
+            raise ProxyError(f"the comfy-api-proxy on port {port} rejects this token")
+    elif open_to_all is False:
+        raise ProxyError(
+            f"the comfy-api-proxy on port {port} requires a token; pass token= to use it"
+        )
 
 
 def _port_in_use(port: int) -> bool:
@@ -360,7 +398,10 @@ def start_proxy(
 ) -> ProxyProcess:
     """Serve ``comfyui_url`` through comfy-api-proxy on ``127.0.0.1:port``.
 
-    Reuses a proxy already on that port when it serves the same ComfyUI.
+    Reuses a proxy already on that port when it serves the same ComfyUI
+    (same URL, path included) with the authentication asked for: with
+    ``token``, one that refuses requests without it and accepts it; without,
+    one that needs no token.
     Otherwise starts one as a child process, bound to loopback only, and
     waits up to ``timeout`` seconds for its health check.
 
@@ -383,6 +424,7 @@ def start_proxy(
                 f"a comfy-api-proxy on port {port} already serves {upstream}, "
                 f"not {comfyui_url}; stop it or pick another port"
             )
+        _check_reuse_auth(url, port, token)
         return ProxyProcess(url, comfyui_url, token=token)
     if _port_in_use(port):
         raise ProxyError(f"port {port} is in use by something other than comfy-api-proxy")

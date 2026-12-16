@@ -2388,6 +2388,426 @@
      "steps": 30
     }
    }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_prompt_a_heroic_corgi",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "prompt",
+    "value": "a heroic corgi"
+   },
+   "expect": {
+    "ok": "a heroic corgi"
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_prompt_empty",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "prompt",
+    "value": ""
+   },
+   "expect": {
+    "ok": ""
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_prompt_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "prompt",
+    "value": 5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_prompt_null",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "prompt",
+    "value": null
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_prompt_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "prompt",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_steps_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "steps",
+    "value": 7
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_steps_str_7",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "steps",
+    "value": "7"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_steps_7_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "steps",
+    "value": 7.0
+   },
+   "expect": {
+    "ok": 7
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_steps_7_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "steps",
+    "value": 7.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_steps_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "steps",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_steps_neg100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "steps",
+    "value": -100000
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_steps_100000",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "steps",
+    "value": 100000
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_steps_seven",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "steps",
+    "value": "seven"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_sampler_euler",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "sampler",
+    "value": "euler"
+   },
+   "expect": {
+    "ok": "euler"
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_sampler_not_an_option",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "sampler",
+    "value": "not-an-option"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_sampler_1",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "sampler",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_seed_42",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "seed",
+    "value": 42
+   },
+   "expect": {
+    "ok": 42
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_seed_0",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "seed",
+    "value": 0
+   },
+   "expect": {
+    "ok": 0
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_seed_neg1",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "seed",
+    "value": -1
+   },
+   "expect": {
+    "ok": -1
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_seed_str_42",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "seed",
+    "value": "42"
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_seed_9223372036854775808",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "seed",
+    "value": 9223372036854775808
+   },
+   "expect": {
+    "ok": 9223372036854775808
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_seed_1_5",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "seed",
+    "value": 1.5
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_seed_true",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "seed",
+    "value": true
+   },
+   "expect": {
+    "error": {
+     "code": "invalid_input_value"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/set_unknown_input",
+   "feature": "bind.set_by_name",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "set": {
+    "name": "no_such_input",
+    "value": 1
+   },
+   "expect": {
+    "error": {
+     "code": "unknown_input"
+    }
+   }
+  },
+  {
+   "id": "bind/manifest_default_over_graph/materialize",
+   "feature": "bind.materialize",
+   "workflow": "workflows/manifest_default_over_graph.json",
+   "values": {
+    "seed": 1234567
+   },
+   "expect": {
+    "graph": {
+     "3": {
+      "class_type": "KSampler",
+      "inputs": {
+       "seed": 1234567,
+       "steps": 30,
+       "cfg": 7.0,
+       "sampler_name": "dpmpp_2m",
+       "scheduler": "normal",
+       "denoise": 1.0,
+       "model": [
+        "4",
+        0
+       ],
+       "positive": [
+        "6",
+        0
+       ],
+       "negative": [
+        "7",
+        0
+       ],
+       "latent_image": [
+        "5",
+        0
+       ]
+      }
+     },
+     "4": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+       "ckpt_name": "model.safetensors"
+      }
+     },
+     "5": {
+      "class_type": "EmptyLatentImage",
+      "inputs": {
+       "width": 512,
+       "height": 512,
+       "batch_size": 1
+      }
+     },
+     "6": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "a lighthouse at dusk",
+       "clip": [
+        "4",
+        1
+       ]
+      }
+     },
+     "7": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+       "text": "",
+       "clip": [
+        "4",
+        1
+       ]
+      }
+     },
+     "8": {
+      "class_type": "VAEDecode",
+      "inputs": {
+       "samples": [
+        "3",
+        0
+       ],
+       "vae": [
+        "4",
+        2
+       ]
+      }
+     },
+     "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+       "filename_prefix": "ComfyUI",
+       "images": [
+        "8",
+        0
+       ]
+      }
+     }
+    },
+    "inputs": {
+     "prompt": "a lighthouse at dusk",
+     "steps": 30,
+     "sampler": "dpmpp_2m",
+     "seed": 1234567
+    }
+   }
   }
  ]
 }

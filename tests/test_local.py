@@ -204,6 +204,10 @@ _FAKE_PROXY = textwrap.dedent(
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path != "/api/v2/health":
+                # Like comfy-api-proxy: with --token, every other /api/v2 route
+                # needs it; the health check never does.
+                if a.token and self.headers.get("Authorization") != "Bearer " + a.token:
+                    self.send_response(401); self.end_headers(); return
                 self.send_response(404); self.end_headers(); return
             body = json.dumps({"status": "healthy", "upstream": a.comfyui}).encode()
             self.send_response(200); self.end_headers(); self.wfile.write(body)
@@ -232,7 +236,7 @@ def test_start_and_stop(fake_proxy: list[str], comfyui: _Stub) -> None:
         assert proxy.backend().resolve_key() == "t0k"
         assert "t0k" not in repr(proxy)
         # A second start on the same port reuses the running proxy.
-        again = start_proxy(comfyui.url + "/", port, command=fake_proxy)
+        again = start_proxy(comfyui.url + "/", port, command=fake_proxy, token="t0k")
         assert again.reused and again.pid is None
         again.stop()
         assert proxy.running
@@ -309,3 +313,30 @@ def test_child_env_carries_the_folder_the_proxy_is_imported_from(
     assert env is not None
     paths = env["PYTHONPATH"].split(os.pathsep)
     assert paths[0] == str(tmp_path) and paths[-1] == "/already/set"
+
+
+def test_reuse_compares_the_upstream_path(fake_proxy: list[str], comfyui: _Stub) -> None:
+    port = _free_port()
+    with start_proxy(comfyui.url + "/a", port, command=fake_proxy):
+        assert start_proxy(comfyui.url + "/a/", port, command=fake_proxy).reused
+        with pytest.raises(ProxyError, match="already serves"):
+            start_proxy(comfyui.url + "/b", port, command=fake_proxy)
+
+
+def test_reuse_refuses_an_open_proxy_when_a_token_is_asked_for(
+    fake_proxy: list[str], comfyui: _Stub
+) -> None:
+    port = _free_port()
+    with start_proxy(comfyui.url, port, command=fake_proxy):
+        with pytest.raises(ProxyError, match="without a token"):
+            start_proxy(comfyui.url, port, command=fake_proxy, token="t0k")
+
+
+def test_reuse_checks_the_token(fake_proxy: list[str], comfyui: _Stub) -> None:
+    port = _free_port()
+    with start_proxy(comfyui.url, port, command=fake_proxy, token="t0k"):
+        with pytest.raises(ProxyError, match="rejects this token"):
+            start_proxy(comfyui.url, port, command=fake_proxy, token="wrong")
+        with pytest.raises(ProxyError, match="requires a token"):
+            start_proxy(comfyui.url, port, command=fake_proxy)
+        assert start_proxy(comfyui.url, port, command=fake_proxy, token="t0k").reused

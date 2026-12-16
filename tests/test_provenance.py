@@ -82,3 +82,18 @@ async def test_async_provenance(server: Any) -> None:
         job = await session.run(_wf())
     record = job.provenance("image")
     assert record["backend"]["name"] == "stub" and record["output_name"] == "image"
+
+
+def test_the_digest_is_of_the_graph_the_job_request_carried(server: Any, tmp_path: Path) -> None:
+    graph = json.loads((FIXTURES / "txt2img_api.json").read_text(encoding="utf-8"))
+    graph["11"] = {"class_type": "LoadImage", "inputs": {"image": ""}}
+    wf = BoundWorkflow.from_json(graph)
+    name = next(i.name for i in wf.interface.inputs if i.type == "File")
+    image = tmp_path / "ref.png"
+    image.write_bytes(b"\x89PNG fake")
+    wf.set(name, str(image))
+    with Comfy() as client:
+        job = Session(client).run(wf)
+    sent = server.state.last_workflow
+    assert sent["11"]["inputs"]["image"]["__type"] == "core/ASSET"
+    assert job.provenance()["graph_sha256"] == graph_sha256(sent)

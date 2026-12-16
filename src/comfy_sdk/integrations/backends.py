@@ -28,6 +28,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from os import PathLike
 from typing import Any
+from urllib.parse import urlsplit
 
 from comfy_low.transport import validate_project_id
 
@@ -46,6 +47,14 @@ PROJECT_KINDS = ("cloud", "deployment")
 BACKEND_KINDS = ("local", "cloud", "deployment", "router")
 #: Where comfy-api-proxy listens by default.
 DEFAULT_PROXY_URL = "http://127.0.0.1:8189"
+
+
+def _has_userinfo(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.username is not None or parts.password is not None
 
 
 @dataclass(frozen=True)
@@ -72,7 +81,17 @@ class Backend:
             raise ValueError(f"backend kind {self.kind!r} is not one of {', '.join(BACKEND_KINDS)}")
         if not self.name:
             raise ValueError("a backend needs a name")
+        if _has_userinfo(self.base_url):
+            # Checked before _check_url, whose message echoes the URL.
+            raise ValueError(
+                f"backend {self.name!r} base_url must not carry a user name or password; "
+                "pass the key as api_key or api_key_env instead"
+            )
         _check_url(self.base_url, f"backend {self.name!r} base_url")
+        if self.kind == "local" and self.api_key_env == API_KEY_ENV_VAR:
+            # The shared key is a Cloud key: never send it to a local proxy.
+            # A proxy token comes from api_key, or an api_key_env of its own.
+            object.__setattr__(self, "api_key_env", None)
         if not self.project_id:
             object.__setattr__(self, "project_id", None)
         elif self.kind not in PROJECT_KINDS:
@@ -106,7 +125,7 @@ class Backend:
         cls,
         *,
         api_key: str | None = None,
-        api_key_env: str = API_KEY_ENV_VAR,
+        api_key_env: str | None = API_KEY_ENV_VAR,
         name: str = "cloud",
         project_id: str | None = None,
     ) -> Backend:
@@ -130,7 +149,7 @@ class Backend:
         base_url: str,
         *,
         api_key: str | None = None,
-        api_key_env: str = API_KEY_ENV_VAR,
+        api_key_env: str | None = API_KEY_ENV_VAR,
         name: str = "deployment",
         project_id: str | None = None,
     ) -> Backend:
@@ -149,7 +168,7 @@ class Backend:
         cls,
         *,
         api_key: str | None = None,
-        api_key_env: str = API_KEY_ENV_VAR,
+        api_key_env: str | None = API_KEY_ENV_VAR,
         base_url: str = COMFY_ROUTER_BASE_URL,
         name: str = "router",
     ) -> Backend:
@@ -206,8 +225,10 @@ class Backend:
     def to_dict(self) -> dict[str, Any]:
         """The profile as plain data, **without** its key, for saving to settings."""
         data: dict[str, Any] = {"kind": self.kind, "base_url": self.base_url}
-        if self.api_key_env and self.kind != "local":
-            data["api_key_env"] = self.api_key_env
+        if self.kind != "local":
+            # "" records a disabled source, so loading it doesn't fall back to
+            # COMFY_API_KEY (TOML has no null).
+            data["api_key_env"] = self.api_key_env or ""
         if self.project_id:
             data["project_id"] = self.project_id
         return data
@@ -218,9 +239,10 @@ class Backend:
 
         ``base_url`` may be left out for ``cloud`` and ``router``.
         ``project_id`` is read for ``cloud`` and ``deployment`` and refused
-        for the others. Keys are
-        never read from this data: keep them in host preferences or the
-        environment, and add one with :meth:`with_key`.
+        for the others. An ``api_key_env`` of ``""`` means no environment
+        key source (what :meth:`to_dict` writes for one). Keys are never read
+        from this data: keep them in host preferences or the environment, and
+        add one with :meth:`with_key`.
         """
         if "api_key" in data or "token" in data:
             raise ValueError(
@@ -230,6 +252,9 @@ class Backend:
         kind = data.get("kind")
         base_url = data.get("base_url")
         env = data.get("api_key_env", API_KEY_ENV_VAR)
+        if env is not None and not isinstance(env, str):
+            raise ValueError(f"backend {name!r}: api_key_env must be a string")
+        env = env or None  # "" or null: no environment key source
         project = data.get("project_id")
         if project is not None and not isinstance(project, str):
             raise ValueError(f"backend {name!r}: project_id must be a string")

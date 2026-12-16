@@ -43,6 +43,7 @@ BIND_WORKFLOWS = (
     "restyle_scene_nb3.json",
     "remove_background_birefnet.json",
     "seamless_texture.json",
+    "manifest_default_over_graph.json",
 )
 FIXED_SEED = 1234567
 FIXED_FILE = "inputs/reference.png"

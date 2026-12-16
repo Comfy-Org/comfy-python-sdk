@@ -20,12 +20,15 @@ the fuller account of each version, including verification notes.
     `hints.<host>`. `to_manifest()` writes one back out; `to_json_schema()`
     describes the inputs for agents and form builders.
   - `BoundWorkflow`: set inputs by name with type, option and range checks, apply presets,
-    and `materialize()` a fresh graph. Unset seeds are random on every run.
+    and `materialize()` a fresh graph. A manifest's `default` wins over the value saved in
+    the graph, an edit made with `set_input()` wins over the default, and a value set by name
+    wins over both. Unset seeds are random on every run.
   - `Backend` and `Backends`: named profiles for local ComfyUI, Comfy Cloud, a deployment
     and Comfy Router. Cloud and deployment profiles take a `project_id`.
   - `Session` and `AsyncSession`: run a bound workflow on a backend and read its results by
     output name. `Preflight` checks reachability, the key, missing nodes and input problems
-    before a run, and `SpendNotAllowed` refuses a run that spends credits unless allowed.
+    before a run, and `SpendNotAllowed` refuses a run that spends credits unless allowed,
+    including one whose nodes the backend's node list can't classify.
   - Router models with the same interface: `Session.bind_model(model)` reads a model's
     published schema into a `WorkflowInterface`, enforcing its ranges, enums, excluded
     values and patterns, then `Session.run()` builds the native request and reads results

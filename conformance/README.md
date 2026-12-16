@@ -90,6 +90,33 @@ Input: `workflow` (hash its graph) or `graph` (inline). `expect.sha256` is
 the digest. Edge cases also give `canonical_json`, the exact UTF-8 string
 that was hashed: keys sorted, no spaces, non-ASCII characters written as is.
 
+#### Canonical JSON, exactly
+
+The digest is SHA-256 of the canonical JSON's UTF-8 bytes. A runner must
+produce the same bytes as Python's
+`json.dumps(graph, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`:
+
+- **Keys:** sorted by Unicode code point (`"B"` before `"a"`), at every level.
+- **Strings:** `"` and `\` are escaped, as are `\n`, `\r`, `\t`, `\b` and `\f`.
+  Any other character below U+0020 is written `\u00XX`, lowercase hex.
+  Everything else, `/` and non-ASCII included, is written as is.
+- **Integers vs floats:** a number written in the source without `.`, `e` or
+  `E` is an integer, and stays one at any size (`9223372036854775807`
+  exactly). Anything else is a float, even when whole: `8.0` stays `8.0`,
+  never `8`. A runner must keep this distinction from parsing to writing.
+- **Floats:** the shortest digit string that reads back as the same IEEE
+  double. With `d` those digits and `e` the exponent in scientific notation
+  (`1.5e+16` has `d = 15`, `e = 16`):
+  - for `-4 <= e < 16`, written in positional notation with at least one
+    digit after the point: `0.1`, `8.0`, `0.0001`, `1000000000000000.0`;
+  - otherwise, written as `d[0]`, then `.` and the remaining digits when
+    there are any, then `e`, the sign and at least two exponent digits:
+    `1e-05`, `1e-07`, `1e+16`, `1.5e+16`, `1e+21`.
+  - `-0.0` keeps its sign, and `0.0` is written `0.0`.
+- **Literals:** `true`, `false` and `null`.
+
+The `edge_numbers`, `edge_text` and `edge_order` cases cover each rule.
+
 ## Comparing values
 
 Compare JSON values structurally. Numbers compare by numeric value

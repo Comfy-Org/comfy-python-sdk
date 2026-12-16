@@ -249,3 +249,62 @@ def test_repr_names_inputs_not_values(bound: BoundWorkflow) -> None:
     bound.set("prompt", "secret-ish text")
     text = repr(bound)
     assert "prompt" in text and "secret-ish" not in text
+
+
+# --- one rule for the value an input runs with ---------------------------------------
+
+_DEFAULT_OVER_GRAPH = (
+    Path(__file__).parent / "fixtures" / "conformance" / ("manifest_default_over_graph.json")
+)
+
+
+def test_a_manifest_default_wins_over_the_saved_graph() -> None:
+    wf = BoundWorkflow.from_file(_DEFAULT_OVER_GRAPH)
+    assert wf.workflow.json["3"]["inputs"]["steps"] == 20
+    assert wf.get("steps") == 30
+    run = wf.materialize(rng=random.Random(1))
+    assert run.workflow.json["3"]["inputs"]["steps"] == 30 and run.inputs["steps"] == 30
+
+
+def test_a_graph_edit_wins_over_the_default_and_a_named_value_over_both() -> None:
+    wf = BoundWorkflow.from_file(_DEFAULT_OVER_GRAPH)
+    wf.set_input("3", "steps", 12)
+    assert wf.get("steps") == 12
+    assert wf.materialize(rng=random.Random(1)).inputs["steps"] == 12
+    wf.set("steps", 40)
+    assert wf.get("steps") == 40
+    assert wf.materialize(rng=random.Random(1)).inputs["steps"] == 40
+
+
+def test_a_bare_graph_runs_its_own_values() -> None:
+    graph = json.loads((FIXTURES / "txt2img_api.json").read_text(encoding="utf-8"))
+    wf = BoundWorkflow.from_json(graph)
+    assert wf.get("steps") == graph["3"]["inputs"]["steps"]
+    run = wf.materialize(rng=random.Random(1))
+    assert run.workflow.json["3"]["inputs"]["steps"] == graph["3"]["inputs"]["steps"]
+
+
+def test_a_file_set_on_the_graph_counts_for_problems() -> None:
+    graph = json.loads((FIXTURES / "txt2img_api.json").read_text(encoding="utf-8"))
+    graph["11"] = {"class_type": "LoadImage", "inputs": {"image": ""}}
+    wf = BoundWorkflow.from_json(graph)
+    name = next(i.name for i in wf.interface.inputs if i.type == "File")
+    assert any("needs a file" in p for p in wf.problems())
+    wf.set_input("11", "image", "photo.png")
+    assert wf.get(name) == "photo.png"
+    assert not wf.problems()
+    assert wf.materialize(rng=random.Random(1)).inputs[name] == "photo.png"
+
+
+def test_materialize_keeps_asset_handles_as_they_are(server: Any, tmp_path: Path) -> None:
+    image = tmp_path / "ref.png"
+    image.write_bytes(b"\x89PNG fake")
+    graph = json.loads((FIXTURES / "txt2img_api.json").read_text(encoding="utf-8"))
+    graph["11"] = {"class_type": "LoadImage", "inputs": {"image": ""}}
+    wf = BoundWorkflow.from_json(graph)
+    with Comfy() as client:
+        handle = client.assets.from_file(str(image))  # holds a lock: not deep-copyable
+        wf.set_input("11", "image", handle)
+        run = wf.materialize(rng=random.Random(1))
+    assert run.workflow.json["11"]["inputs"]["image"] is handle
+    assert wf.workflow.json["11"]["inputs"]["image"] is handle

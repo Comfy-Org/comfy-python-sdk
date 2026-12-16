@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from comfy_sdk import AsyncComfy, Comfy
-from comfy_sdk.integrations import AsyncSession, Session
+from comfy_sdk.integrations import AsyncSession, Backend, Session
 from comfy_sdk.integrations.partner import BINDINGS, build_body, interface_from_partner_node
 
 NODES = Path(__file__).parent / "fixtures" / "partner_nodes"
@@ -222,4 +222,17 @@ def test_the_schema_is_the_default_source(server: Any) -> None:
     with Comfy(api_key="key") as client:
         model = Session(client).bind_model("wan/happywan")
     assert model.interface.origin == "model_schema" and model.binding is None
+    assert server.state.object_info_hits == 0
+
+
+def test_a_custom_router_profile_keeps_its_key_off_cloud(server: Any) -> None:
+    server.state.object_info = {**HAPPYWAN, **BANANA}
+    server.state.schema_models.add("wan/happywan")
+    server.state.schema_document = json.loads((ROUTER / "wan_happywan.json").read_text("utf-8"))
+    custom = Backend.router(api_key="router-only-key", base_url=server.base_url, name="mine")
+    with Session(custom) as router:
+        model = router.bind_model("wan/happywan", source="auto")
+        assert model.interface.origin == "model_schema"
+        with pytest.raises(LookupError, match="custom Router"):
+            router.bind_model("wan/happywan", source="partner_node")
     assert server.state.object_info_hits == 0
