@@ -1962,6 +1962,16 @@
         0
        ]
       }
+     },
+     "3": {
+      "class_type": "KSampler",
+      "inputs": {
+       "steps": 20,
+       "model": [
+        "4",
+        0
+       ]
+      }
      }
     },
     "linearData": {
@@ -1971,16 +1981,24 @@
        "text"
       ],
       {
+       "nodeId": 3,
+       "widgetName": "steps"
+      },
+      {
        "nodeId": 1,
        "widgetName": "clip"
       },
+      [
+       "3",
+       "model"
+      ],
       {
        "node_id": "9"
       }
      ],
      "outputs": [
       9,
-      "1",
+      "42",
       true
      ]
     }
@@ -1999,10 +2017,11 @@
         "default": "a cat"
        },
        {
-        "name": "clip_1",
-        "node_id": "1",
-        "input": "clip",
-        "type": "String"
+        "name": "steps",
+        "node_id": "3",
+        "input": "steps",
+        "type": "Int",
+        "default": 20
        }
       ],
       "outputs": [
@@ -2010,11 +2029,6 @@
         "name": "image",
         "node_id": "9",
         "kind": "Image"
-       },
-       {
-        "name": "text",
-        "node_id": "1",
-        "kind": "Text"
        }
       ]
      }
@@ -2041,6 +2055,16 @@
       "inputs": {
        "images": [
         "8",
+        0
+       ]
+      }
+     },
+     "3": {
+      "class_type": "KSampler",
+      "inputs": {
+       "steps": 20,
+       "model": [
+        "4",
         0
        ]
       }
@@ -2100,6 +2124,16 @@
       "inputs": {
        "images": [
         "8",
+        0
+       ]
+      }
+     },
+     "3": {
+      "class_type": "KSampler",
+      "inputs": {
+       "steps": 20,
+       "model": [
+        "4",
         0
        ]
       }

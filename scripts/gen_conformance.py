@@ -184,11 +184,20 @@ def _invalid_manifest_cases() -> list[dict[str, Any]]:
 
 def _linear_data_cases(graph: dict[str, Any]) -> list[dict[str, Any]]:
     """App Mode's picks in both input shapes, with entries a reader must skip."""
+    graph = {**graph, "3": {"class_type": "KSampler", "inputs": {"steps": 20, "model": ["4", 0]}}}
     variants = {
+        # a link (clip, model) is a connection, not a value: never an input;
+        # an output must name a node in the graph
         "linear_data_pairs_and_objects": {
-            "inputs": [["1", "text"], {"nodeId": 1, "widgetName": "clip"}, {"node_id": "9"}],
-            "outputs": [9, "1", True],
-        },
+            "inputs": [
+                ["1", "text"],
+                {"nodeId": 3, "widgetName": "steps"},
+                {"nodeId": 1, "widgetName": "clip"},
+                ["3", "model"],
+                {"node_id": "9"},
+            ],
+            "outputs": [9, "42", True],
+        },  # fmt: skip
         "linear_data_inputs_only": {"inputs": [[1, "text"]]},
         "linear_data_beside_a_manifest": None,  # comfy_interface wins
     }
@@ -220,13 +229,19 @@ def _to_manifest_cases() -> list[dict[str, Any]]:
     cases = []
     for name in ("txt2img_api.json", "seamless_texture.json"):
         wf = BoundWorkflow.from_file(_workflow_sources()[name])
-        doc = {"comfy_interface": wf.interface.to_manifest(), "prompt": wf.workflow.json}
+        written = wf.interface.to_manifest()
+        doc = {"comfy_interface": written, "prompt": wf.workflow.json}
+        # The expectation is the written manifest itself, not the reload, so a
+        # field the reader drops can't be recorded as correct.
+        expected = {"origin": "comfy_interface", "manifest": json.loads(json.dumps(written))}
+        if _resolved(doc) != expected:
+            raise SystemExit(f"to_manifest of {name} does not read back unchanged")
         cases.append(
             {
                 "id": f"interface/to_manifest_{Path(name).stem}",
                 "feature": "interface.to_manifest",
                 "document": doc,
-                "expect": _outcome(lambda doc=doc: _resolved(doc)),
+                "expect": {"ok": expected},
             }
         )
     return cases
@@ -394,13 +409,19 @@ _MODEL_PROBES: dict[str, list[tuple[str, Any]]] = {
         ("duration", 46), ("resolution", "720P"), ("resolution", "4K"),
     ],
 }  # fmt: skip
-# Values that build a deterministic request body (every seed fixed).
-_MODEL_BODIES: dict[str, dict[str, Any]] = {
-    "flux_2_pro": {"prompt": "a heroic corgi", "width": 1024, "height": 768, "seed": 42},
-    "gemini_nano_banana_pro_3": {
-        "prompt": "a heroic corgi", "aspect_ratio": "16:9", "image_size": "2K",
+# Values that build a deterministic request body (every seed fixed), by case suffix.
+_MODEL_BODIES: dict[str, dict[str, dict[str, Any]]] = {
+    "flux_2_pro": {
+        "body": {"prompt": "a heroic corgi", "width": 1024, "height": 768, "seed": 42},
     },
-    "wan_happywan": {"prompt": "a corgi on the moon", "resolution": "720P", "duration": 5},
+    "gemini_nano_banana_pro_3": {
+        "body": {"prompt": "a heroic corgi", "aspect_ratio": "16:9", "image_size": "2K"},
+    },
+    "wan_happywan": {
+        "body": {"prompt": "a corgi on the moon", "resolution": "720P", "duration": 5},
+        # a required object is sent even with no child set: "input": {}
+        "body_required_object_empty": {"resolution": "720P"},
+    },
 }  # fmt: skip
 
 
@@ -435,14 +456,13 @@ def _model_cases() -> list[dict[str, Any]]:
                     "expect": _outcome(probe),
                 }
             )
-        values = _MODEL_BODIES.get(stem)
-        if values is not None:
+        for suffix, values in _MODEL_BODIES.get(stem, {}).items():
             model = BoundModel.from_schema(doc)
             model.update(values)
             body, used = model.body()
             cases.append(
                 {
-                    "id": f"model/{stem}/body",
+                    "id": f"model/{stem}/{suffix}",
                     "feature": "router.model_body",
                     "schema": ref,
                     "values": values,
@@ -488,7 +508,10 @@ def _committed() -> dict[str, str]:
         *(OUT / "workflows").glob("*"),
         *(OUT / "models").glob("*"),
     ]
-    return {str(p.relative_to(OUT)): p.read_text(encoding="utf-8") for p in managed if p.is_file()}
+    # POSIX keys, so Windows compares the same paths build() names
+    return {
+        p.relative_to(OUT).as_posix(): p.read_text(encoding="utf-8") for p in managed if p.is_file()
+    }
 
 
 def main() -> int:
@@ -505,7 +528,12 @@ def main() -> int:
             print("Run: python scripts/gen_conformance.py")
         return 1 if stale else 0
     for sub in ("cases", "workflows", "models"):
-        shutil.rmtree(OUT / sub, ignore_errors=True)
+        # A missing folder is fine; any other failure would leave an obsolete
+        # file behind for the next --check to trip on.
+        try:
+            shutil.rmtree(OUT / sub)
+        except FileNotFoundError:
+            pass
     for rel, text in files.items():
         target = OUT / rel
         target.parent.mkdir(parents=True, exist_ok=True)

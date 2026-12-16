@@ -231,6 +231,9 @@ class Backend:
             # "" records a disabled source, so loading it doesn't fall back to
             # COMFY_API_KEY (TOML has no null).
             data["api_key_env"] = self.api_key_env or ""
+        elif self.api_key_env:
+            # a local proxy's own token source; it is never COMFY_API_KEY
+            data["api_key_env"] = self.api_key_env
         if self.project_id:
             data["project_id"] = self.project_id
         return data
@@ -266,7 +269,11 @@ class Backend:
                 "only cloud and deployment backends run jobs in a project"
             )
         if kind == "local":
-            return cls.local(base_url or DEFAULT_PROXY_URL, name=name)
+            local = cls.local(base_url or DEFAULT_PROXY_URL, name=name)
+            if "api_key_env" in data and env:
+                # the constructor still drops a shared COMFY_API_KEY source
+                local = replace(local, api_key_env=env)
+            return local
         if kind == "cloud":
             return cls(
                 name=name, kind="cloud", base_url=base_url or COMFY_CLOUD_BASE_URL,

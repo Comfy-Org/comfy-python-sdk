@@ -79,6 +79,8 @@ def test_to_manifest_round_trips_every_workflow() -> None:
         assert back.inputs == wf.interface.inputs, path.name
         assert back.outputs == wf.interface.outputs, path.name
         assert back.presets == wf.interface.presets, path.name
+        for field in ("display_name", "description", "category"):
+            assert getattr(back, field) == getattr(wf.interface, field), (path.name, field)
         assert [dict(i.hints) for i in back.inputs] == [dict(i.hints) for i in wf.interface.inputs]
         # hints don't take part in equality, so compare them on their own
         assert [dict(o.hints) for o in back.outputs] == [

@@ -323,7 +323,11 @@ class BoundWorkflow:
             value = None
         else:
             value = self._effective(spec)
-        if spec.type == "Seed" and (value is None or value < 0):
+        if spec.type == "Seed" and (
+            value is None
+            or (isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0)
+        ):
+            # A link (another node's output) is left as it is.
             value = draw.randrange(SEED_LIMIT)
         return value
 

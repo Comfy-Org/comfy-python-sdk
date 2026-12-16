@@ -35,6 +35,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ._catalog import key_accepted
 from .backends import DEFAULT_PROXY_URL, Backend
 from .errors import ProxyError, ProxyNotInstalled
 
@@ -281,28 +282,41 @@ _AUTH_PROBE_PATH = "/api/v2/assets/comfy-sdk-auth-probe"
 def _lets_in(proxy_url: str, token: str | None, timeout: float = 2.0) -> bool | None:
     """Whether the proxy accepts a request with ``token`` (``None``: no token).
 
-    ``None`` when the proxy didn't answer.
+    ``None`` when the answer says nothing either way: no response, or a status
+    other than 2xx/404 (let in) or 401/403 (refused).
     """
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         response = httpx.get(proxy_url + _AUTH_PROBE_PATH, headers=headers, timeout=timeout)
     except httpx.HTTPError:
         return None
-    return response.status_code != 401
+    return key_accepted(response.status_code)
 
 
 def _check_reuse_auth(url: str, port: int, token: str | None) -> None:
-    """Refuse to reuse a proxy whose authentication isn't what was asked for."""
+    """Refuse to reuse a proxy whose authentication isn't what was asked for.
+
+    Reuse needs a clear answer: a probe that can't tell refuses too.
+    """
+    unclear = (
+        f"couldn't confirm how the comfy-api-proxy on port {port} checks tokens; "
+        "stop it, or start one on another port"
+    )
     open_to_all = _lets_in(url, None)
+    if open_to_all is None:
+        raise ProxyError(unclear)
     if token:
         if open_to_all:
             raise ProxyError(
                 f"the comfy-api-proxy on port {port} accepts requests without a token; "
                 "stop it, or start it again with the token, before using one"
             )
-        if _lets_in(url, token) is False:
+        accepted = _lets_in(url, token)
+        if accepted is None:
+            raise ProxyError(unclear)
+        if not accepted:
             raise ProxyError(f"the comfy-api-proxy on port {port} rejects this token")
-    elif open_to_all is False:
+    elif not open_to_all:
         raise ProxyError(
             f"the comfy-api-proxy on port {port} requires a token; pass token= to use it"
         )

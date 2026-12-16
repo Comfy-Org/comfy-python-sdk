@@ -63,6 +63,11 @@ version 1 manifest (Python: `WorkflowInterface.to_manifest()`). The
 `to_manifest_*` cases feed such a written manifest back in and expect it
 unchanged.
 
+From `linearData`, a picked widget whose graph value is a link (another
+node's output) is a connection, not an input, and is skipped. A picked
+output that names no node in the graph is skipped too. App Mode only offers
+output nodes, so any other picked output is kept.
+
 ### bind
 
 Input: `workflow` plus one of:
@@ -78,9 +83,14 @@ Input: `workflow` plus one of:
   unchanged afterwards.
 
 The value an input runs with is, in order: the value set by name; an edit
-made to the graph itself; the manifest's `default`; the value saved in the
-graph. The `manifest_default_over_graph` cases check the third over the
-fourth.
+made with the bound workflow's `set_input(node, widget, value)`; the
+manifest's `default`; the value saved in the graph. Only `set_input` on the
+bound workflow counts as an edit: changing the wrapped graph directly is not
+recorded, so the manifest `default` still wins over it. A `Seed` input that
+is neither set by name nor edited skips both `default` and the saved value
+and is drawn at random on every materialize, as is a negative seed; a seed
+linked to another node keeps its link. The `manifest_default_over_graph`
+cases check the third over the fourth.
 
 ### model
 

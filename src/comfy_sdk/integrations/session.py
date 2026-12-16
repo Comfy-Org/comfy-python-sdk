@@ -217,6 +217,28 @@ class _Named(Generic[_O]):
     _backend: tuple[str, str]
     project_id: str | None
     job: Any
+    _sent_digest: str
+    _sent_files: dict[str, dict[str, Any]]
+
+    def _record_sent(self) -> None:
+        """Note what the job request carried, now, while the asset ids are set.
+
+        A caller may delete an uploaded asset afterwards, which clears its
+        handle's id; provenance still names the graph that was submitted.
+        """
+        graph = self._run.workflow.json
+        self._sent_digest = _provenance.graph_sha256(_sent_graph(graph))
+        self._sent_files = {}
+        for field in self.interface.inputs:
+            if field.type != "File" or field.name not in self._run.inputs:
+                continue
+            # The graph holds the uploaded asset handle; record its id beside the path.
+            handle = graph.get(field.node_id, {}).get("inputs", {}).get(field.input)
+            if hasattr(handle, "file_path") and hasattr(handle, "id"):
+                # Keep the path the caller gave: the handle holds only its basename.
+                given = self._run.inputs[field.name]
+                path = given if isinstance(given, str) and given else handle.file_path
+                self._sent_files[field.name] = {"file_path": path, "asset_id": handle.id}
 
     def provenance(self, output_name: str | None = None) -> dict[str, Any]:
         """A JSON-serializable record of what produced this job's results.
@@ -240,24 +262,13 @@ class _Named(Generic[_O]):
             created_at = self.job.created_at
         except (AttributeError, LookupError, TypeError):
             created_at = None
-        graph = self._run.workflow.json
-        inputs = dict(self._run.inputs)
-        for field in self.interface.inputs:
-            if field.type != "File" or field.name not in inputs:
-                continue
-            # The graph holds the uploaded asset handle; record its id beside the path.
-            handle = graph.get(field.node_id, {}).get("inputs", {}).get(field.input)
-            if hasattr(handle, "file_path") and hasattr(handle, "id"):
-                # Keep the path the caller gave: the handle holds only its basename.
-                given = inputs[field.name]
-                path = given if isinstance(given, str) and given else handle.file_path
-                inputs[field.name] = {"file_path": path, "asset_id": handle.id}
+        inputs = {**self._run.inputs, **self._sent_files}
         return _provenance.build(
             job_id=self.job.id,
             backend_name=self._backend[0],
             backend_kind=self._backend[1],
             project_id=self.project_id,
-            graph=_sent_graph(graph),
+            graph_digest=self._sent_digest,
             inputs=inputs,
             created_at=created_at,
             output=output,
@@ -319,6 +330,7 @@ class IntegrationJob(_Named[Output]):
         #: The values the graph was materialized with, seeds resolved.
         self.inputs: Mapping[str, Any] = dict(run.inputs)
         self._run = run
+        self._record_sent()
 
     def _outputs(self) -> list[Output]:
         return self.job.outputs
@@ -379,6 +391,7 @@ class AsyncIntegrationJob(_Named[AsyncOutput]):
         #: The values the graph was materialized with, seeds resolved.
         self.inputs: Mapping[str, Any] = dict(run.inputs)
         self._run = run
+        self._record_sent()
 
     def _outputs(self) -> list[AsyncOutput]:
         return self.job.outputs
@@ -501,7 +514,9 @@ class Session:
         _refuse_router_jobs(self.backend)
         if self._catalog is None or refresh:
             fetch = self._start_fetch()
-            self._commit(fetch, fetch_catalog(self._conn))
+            found = fetch_catalog(self._conn)
+            self._commit(fetch, found)
+            return found  # what this call read, even if a later fetch owns the cache
         return self._catalog
 
     def _start_fetch(self) -> int:
@@ -737,6 +752,7 @@ class AsyncSession:
             async with httpx.AsyncClient() as http:
                 found = await afetch_catalog(self._conn, http)
             self._commit(fetch, found)
+            return found  # what this call read, even if a later fetch owns the cache
         return self._catalog
 
     def _start_fetch(self) -> int:

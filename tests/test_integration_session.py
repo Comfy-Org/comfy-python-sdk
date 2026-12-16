@@ -85,6 +85,7 @@ def test_submit_returns_before_done_and_wraps_the_core_job(server) -> None:
     with Comfy() as client:
         job = Session(client).submit(_bound(), metadata={"host": "test"})
         assert job.job.id == job.id
+        assert job.status == "queued"
         assert server.state.job_poll_count == 0  # submit didn't wait for the job
         job.result()
         assert job.status == "succeeded"

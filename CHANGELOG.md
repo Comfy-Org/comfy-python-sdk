@@ -40,7 +40,9 @@ the fuller account of each version, including verification notes.
 - `conformance/`: a cross-SDK conformance suite generated from this SDK's behavior by
   `scripts/gen_conformance.py`, with a feature list other Comfy SDKs track their coverage
   against. A test fails when the committed suite is out of date. Every case's `expect` is
-  `{"ok": ...}` or `{"error": ...}` (`conformance_version` 2).
+  `{"ok": ...}` or `{"error": ...}` (`conformance_version` 2). From App Mode's
+  `linearData`, a picked connection is not offered as an input, and an output naming no
+  node is skipped.
 
 ### Changed
 

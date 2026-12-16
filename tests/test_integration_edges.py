@@ -19,14 +19,18 @@ from comfy_sdk import Comfy
 from comfy_sdk.integrations import (
     AsyncSession,
     Backend,
+    Backends,
     BoundModel,
     BoundWorkflow,
     InvalidInputValue,
     InvalidInterface,
     NodeCatalog,
+    ProxyError,
     Session,
     WorkflowInterface,
 )
+from comfy_sdk.integrations import local as local_mod
+from comfy_sdk.integrations import session as session_mod
 from comfy_sdk.integrations._catalog import acatalog_url, key_accepted
 from comfy_sdk.integrations.model import extract_outputs
 from comfy_sdk.integrations.preflight import Preflight, _Conn, _finish, _key_status
@@ -244,3 +248,111 @@ def test_one_bad_gemini_part_keeps_the_others() -> None:
     }
     outputs = extract_outputs("gemini", response)
     assert [o.data for o in outputs] == [b"png bytes"]
+
+
+# --- second review -------------------------------------------------------------------
+
+
+def test_app_mode_never_offers_a_connection_or_a_missing_output() -> None:
+    doc = {
+        "prompt": copy.deepcopy(GRAPH),
+        "linearData": {"inputs": [["6", "text"], ["6", "clip"]], "outputs": [9, "42"]},
+    }
+    interface = BoundWorkflow.from_json(doc).interface
+    assert [(i.node_id, i.input) for i in interface.inputs] == [("6", "text")]
+    assert [o.node_id for o in interface.outputs] == ["9"]
+
+
+async def test_overlapping_first_reads_each_get_their_own_catalog(
+    server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_in = asyncio.Event()
+    release = asyncio.Event()
+    lists = iter([NodeCatalog({"KSampler": {}}), NodeCatalog({"SaveImage": {}})])
+
+    async def fetch(conn: Any, http: Any) -> NodeCatalog:
+        found = next(lists)
+        if not first_in.is_set():
+            first_in.set()
+            await release.wait()  # the first read is still out when the second starts
+        return found
+
+    monkeypatch.setattr(session_mod, "afetch_catalog", fetch)
+    async with AsyncSession(Backend.deployment(server.base_url, api_key="k")) as session:
+        first = asyncio.create_task(session.catalog())
+        await first_in.wait()
+        second = await session.catalog()
+        release.set()
+        assert (await first) is not None and "KSampler" in (await first).nodes
+        assert second is not None and "SaveImage" in second.nodes
+
+
+def test_a_seed_linked_to_another_node_keeps_its_link() -> None:
+    wf = BoundWorkflow.from_json(copy.deepcopy(GRAPH))
+    seed = wf.interface.input("seed")
+    wf.set_input(seed.node_id, seed.input, ["12", 0])
+    run = wf.materialize(rng=random.Random(1))
+    assert run.workflow.json[seed.node_id]["inputs"][seed.input] == ["12", 0]
+
+
+def test_a_local_profile_keeps_its_own_token_source_through_a_save() -> None:
+    backends = Backends()
+    backends.add(Backend(name="proxy", kind="local", base_url="http://127.0.0.1:8189",
+                         api_key_env="MY_PROXY_TOKEN"))  # fmt: skip
+    data = json.loads(json.dumps(backends.to_dict()))
+    assert data["backends"]["proxy"]["api_key_env"] == "MY_PROXY_TOKEN"
+    assert Backends.from_dict(data).get("proxy").api_key_env == "MY_PROXY_TOKEN"
+    shared = {"backends": {"p": {"kind": "local", "api_key_env": "COMFY_API_KEY"}}}
+    assert Backends.from_dict(shared).get("p").api_key_env is None
+
+
+@pytest.mark.parametrize(
+    "token,answers,refused",
+    [
+        (None, {None: None}, "couldn't confirm"),  # no answer, or a 500
+        ("t", {None: False, "t": None}, "couldn't confirm"),
+        ("t", {None: True, "t": True}, "without a token"),
+        ("t", {None: False, "t": False}, "rejects this token"),
+        (None, {None: False}, "requires a token"),
+    ],
+)
+def test_proxy_reuse_needs_a_clear_answer(
+    monkeypatch: pytest.MonkeyPatch, token: str | None, answers: dict[Any, Any], refused: str
+) -> None:
+    monkeypatch.setattr(local_mod, "_lets_in", lambda url, tok: answers[tok])
+    with pytest.raises(ProxyError, match=refused):
+        local_mod._check_reuse_auth("http://127.0.0.1:8189", 8189, token)
+
+
+def test_proxy_reuse_goes_ahead_on_a_clear_yes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(local_mod, "_lets_in", lambda url, tok: tok == "t")
+    local_mod._check_reuse_auth("http://127.0.0.1:8189", 8189, "t")
+    monkeypatch.setattr(local_mod, "_lets_in", lambda url, tok: True)
+    local_mod._check_reuse_auth("http://127.0.0.1:8189", 8189, None)
+
+
+def test_regeneration_fails_when_an_old_file_cant_be_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
+    try:
+        import gen_conformance as gen
+    finally:
+        sys.path.pop(0)
+
+    def refuse(path: Any) -> None:
+        raise PermissionError(f"read-only: {path}")
+
+    monkeypatch.setattr(gen, "OUT", tmp_path)
+    monkeypatch.setattr(gen, "build", lambda: {"index.json": "{}"})
+    monkeypatch.setattr(gen.shutil, "rmtree", refuse)
+    monkeypatch.setattr(sys, "argv", ["gen_conformance.py"])
+    with pytest.raises(PermissionError):
+        gen.main()
+    assert not (tmp_path / "index.json").exists()
+    # every key --check compares is a POSIX path
+    (tmp_path / "cases").mkdir()
+    (tmp_path / "cases" / "bind.json").write_text("{}", encoding="utf-8")
+    assert list(gen._committed()) == ["cases/bind.json"]

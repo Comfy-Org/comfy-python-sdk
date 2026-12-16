@@ -800,6 +800,27 @@
      }
     }
    }
+  },
+  {
+   "id": "model/wan_happywan/body_required_object_empty",
+   "feature": "router.model_body",
+   "schema": "models/wan_happywan.json",
+   "values": {
+    "resolution": "720P"
+   },
+   "expect": {
+    "ok": {
+     "body": {
+      "input": {},
+      "parameters": {
+       "resolution": "720P"
+      }
+     },
+     "inputs": {
+      "resolution": "720P"
+     }
+    }
+   }
   }
  ]
 }

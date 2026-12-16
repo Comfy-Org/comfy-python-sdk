@@ -490,6 +490,12 @@ def _graph_value(graph: Mapping[str, Any] | None, node_id: str, widget: str) -> 
     return None if _is_link(value) else value
 
 
+def _raw_input(graph: Mapping[str, Any], node_id: str, widget: str) -> Any:
+    node = graph.get(node_id)
+    inputs = node.get("inputs") if isinstance(node, Mapping) else None
+    return inputs.get(widget) if isinstance(inputs, Mapping) else None
+
+
 def _parse_input(raw: Any, path: str, graph: Mapping[str, Any] | None) -> InterfaceInput:
     obj = _require_mapping(raw, path)
     type_ = _req_str(obj, "type", path)
@@ -1022,6 +1028,8 @@ def _from_linear_data(
                 picked.append(_rename(known, namer.take(known.name)))
                 continue
             node_id, widget = pair
+            if _is_link(_raw_input(graph, node_id, widget)):
+                continue  # a connection, not a value a host can set
             value = _graph_value(graph, node_id, widget)
             picked.append(
                 InterfaceInput(
@@ -1054,7 +1062,11 @@ def _from_linear_data(
                 )
                 continue
             node = graph.get(node_id)
-            class_type = node.get("class_type") if isinstance(node, Mapping) else None
+            if not isinstance(node, Mapping):
+                continue  # no such node, so no result to read
+            # App Mode only offers output nodes, so a pick the heuristic
+            # doesn't know is still trusted; its kind is a best guess.
+            class_type = node.get("class_type")
             kind = _output_kind(class_type) if isinstance(class_type, str) else "File"
             chosen.append(
                 InterfaceOutput(

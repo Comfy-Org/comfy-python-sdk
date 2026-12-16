@@ -155,6 +155,9 @@ def test_linux_reads_installs_and_locks_from_their_own_folders(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(local_mod.sys, "platform", "linux")
+    # Faking Linux bypasses the Windows guard in _pid_alive, and on Windows
+    # os.kill(pid, 0) sends Ctrl+C: never let this test probe a real process.
+    monkeypatch.setattr(local_mod, "_pid_alive", lambda pid: True)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     data = tmp_path / "data" / "comfyui-desktop-2"

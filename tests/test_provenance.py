@@ -97,3 +97,43 @@ def test_the_digest_is_of_the_graph_the_job_request_carried(server: Any, tmp_pat
     sent = server.state.last_workflow
     assert sent["11"]["inputs"]["image"]["__type"] == "core/ASSET"
     assert job.provenance()["graph_sha256"] == graph_sha256(sent)
+
+
+def _file_workflow(tmp_path: Path) -> BoundWorkflow:
+    graph = json.loads((FIXTURES / "txt2img_api.json").read_text(encoding="utf-8"))
+    graph["11"] = {"class_type": "LoadImage", "inputs": {"image": ""}}
+    wf = BoundWorkflow.from_json(graph)
+    image = tmp_path / "ref.png"
+    image.write_bytes(b"\x89PNG fake")
+    wf.set(next(i.name for i in wf.interface.inputs if i.type == "File"), str(image))
+    return wf
+
+
+def _handle(job: Any) -> Any:
+    return job._run.workflow.json["11"]["inputs"]["image"]
+
+
+def test_the_digest_still_names_the_sent_graph_after_the_asset_is_deleted(
+    server: Any, tmp_path: Path
+) -> None:
+    with Comfy() as client:
+        job = Session(client).run(_file_workflow(tmp_path))
+        sent = graph_sha256(server.state.last_workflow)
+        asset_id = _handle(job).id
+        _handle(job).delete()  # clears the handle's id
+        assert _handle(job).id is None
+    record = job.provenance()
+    assert record["graph_sha256"] == sent
+    assert next(v for v in record["inputs"].values() if isinstance(v, dict))["asset_id"] == asset_id
+
+
+async def test_the_async_digest_still_names_the_sent_graph_after_the_asset_is_deleted(
+    server: Any, tmp_path: Path
+) -> None:
+    server.state.job_outputs = [_output_json("9", "asset_a")]
+    backend = Backend.deployment(server.base_url, api_key="k")
+    async with AsyncSession(backend) as session:
+        job = await session.submit(_file_workflow(tmp_path))
+        sent = graph_sha256(server.state.last_workflow)
+        await _handle(job).delete()
+    assert job.provenance()["graph_sha256"] == sent

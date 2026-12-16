@@ -54,7 +54,8 @@ def build(
     job_id: str,
     backend_name: str,
     backend_kind: str,
-    graph: Mapping[str, Any],
+    graph: Mapping[str, Any] | None = None,
+    graph_digest: str | None = None,
     project_id: str | None = None,
     inputs: Mapping[str, Any],
     created_at: datetime | None,
@@ -62,12 +63,16 @@ def build(
 ) -> dict[str, Any]:
     from .. import __version__
 
+    if graph_digest is None:
+        if graph is None:
+            raise TypeError("build() needs graph or graph_digest")
+        graph_digest = graph_sha256(graph)
     stamp = created_at or datetime.now(timezone.utc)
     record: dict[str, Any] = {
         "provenance_version": PROVENANCE_VERSION,
         "job_id": job_id,
         "backend": {"name": backend_name, "kind": backend_kind},
-        "graph_sha256": graph_sha256(graph),
+        "graph_sha256": graph_digest,
         "inputs": _json_safe(dict(inputs)),
         "sdk_version": __version__,
         "created_at": stamp.isoformat(),
