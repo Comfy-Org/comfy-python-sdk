@@ -55,19 +55,26 @@ import re
 import secrets
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from typing import Annotated, Any, BinaryIO, NoReturn, cast
 from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
+from uuid import UUID
 
 import httpx
 from pydantic import BeforeValidator, create_model
 
 from . import _multipart
-from .errors import ApiError, clean_body_excerpt, clean_request_id, error_from_envelope
+from .errors import (
+    ApiError,
+    _RouterCancelRefusal,
+    clean_body_excerpt,
+    clean_request_id,
+    error_from_envelope,
+)
 from .models import Asset, Job, JobLogs, JobWorkflowResponse
 from .sse import RawEvent, SSEDecoder
 
@@ -796,6 +803,30 @@ class _Prepared:
         if resp.status_code in ok:
             return self._decode_json(resp)
         self._raise_for_response(resp)
+
+    def parse_router_cancel(self, resp: httpx.Response, request_id: str) -> dict[str, Any]:
+        if resp.status_code == 409 and "X-Comfy-Error-Type" not in resp.headers:
+            try:
+                body = resp.json()
+            except ValueError:
+                body = None
+            canonical_id = request_id
+            with suppress(ValueError):
+                canonical_id = str(UUID(request_id))
+            if (
+                isinstance(body, dict)
+                and body.get("request_id") in (request_id, canonical_id)
+                and body.get("status") in ("IN_FLIGHT", "ALREADY_COMPLETED")
+                and "error" not in body
+                and "error_type" not in body
+            ):
+                raise _RouterCancelRefusal(
+                    clean_body_excerpt(body.get("detail")) or "HTTP 409",
+                    http_status=409,
+                    code=body["status"].lower(),
+                    request_id=_request_id(resp) or body["request_id"],
+                )
+        return self.parse_or_raise(resp, (200, 202, 204))
 
     def parse_run_outcome(self, resp: httpx.Response) -> dict[str, Any] | BinaryResult | RunHandoff:
         """A model run's answer: its finished result, or the ``202`` handoff.
@@ -1766,7 +1797,7 @@ class ComfyLow:
             model, request_id, _MODEL_REQUEST_CANCEL_PATH_TEMPLATE
         )
         resp = self.raw_request("PUT", url, timeout=timeout)
-        return self._p.parse_or_raise(resp, (200, 202, 204)), resp.headers
+        return self._p.parse_router_cancel(resp, request_id), resp.headers
 
     # -- models: discovery ------------------------------------------------
     def get_model_catalog(
@@ -2265,7 +2296,7 @@ class AsyncComfyLow:
             model, request_id, _MODEL_REQUEST_CANCEL_PATH_TEMPLATE
         )
         resp = await self.raw_request("PUT", url, timeout=timeout)
-        return self._p.parse_or_raise(resp, (200, 202, 204)), resp.headers
+        return self._p.parse_router_cancel(resp, request_id), resp.headers
 
     # -- models: discovery ------------------------------------------------
     async def get_model_catalog(

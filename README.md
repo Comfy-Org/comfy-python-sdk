@@ -974,13 +974,17 @@ if isinstance(result, DetachedRequest):
 ```
 
 `submit` + poll + `get`, in one call, for a caller who does want to wait but
-also wants to show progress. `timeout=` is a **client-side** bound with no
-server-side meaning. At that deadline the SDK makes one bounded cancel
-attempt. If the server refuses because the request is marked for dispatch,
-`subscribe` returns a `DetachedRequest`. The run continues and can bill on
-completion. Call `result.handle.get()`, or save the model and request ID for
-later collection. If the request already completed, `subscribe` collects the
-result. An accepted cancellation raises `TimeoutError`.
+also wants to show progress. `timeout=` sets a client-side wait budget. At
+that deadline the SDK makes one bounded cancel attempt. If Router refuses
+because the request is marked for dispatch, `subscribe` returns a
+`DetachedRequest`. The run continues and can bill on completion. Call
+`result.handle.get()`, or save the model and request ID for later collection.
+If Router reports the same request already completed, the SDK makes a bounded
+collection attempt. An accepted cancellation still raises `TimeoutError`.
+
+Cancelling the calling async task propagates its cancellation. Use `submit`
+and persist the handle first if you need to recover a generation after
+cancelling that task.
 
 Each `submit` **call** mints one fresh `Idempotency-Key`: two deliberate
 submits of the same input are two requests, while a transport-level retry

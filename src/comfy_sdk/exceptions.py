@@ -34,7 +34,7 @@ from typing import Any, TypeVar
 
 import httpx
 
-from comfy_low.errors import _CANCEL_REFUSAL_STATUS, ApiError
+from comfy_low.errors import _CANCEL_REFUSAL_STATUS, ApiError, _RouterCancelRefusal
 from comfy_low.models import JobError
 
 from ._errors import ComfyError
@@ -252,7 +252,8 @@ def _class_for(exc: ApiError) -> type[ComfyError]:
         # asset route whose envelope happened to say `already_completed` became
         # `AlreadyCompleted`, which this SDK documents as benign and "the result
         # is still collectable". That is a promise those routes never made.
-        cls = _BY_CANCEL_REFUSAL.get(exc.code)
+        if exc.code == "already_completed" or isinstance(exc, _RouterCancelRefusal):
+            cls = _BY_CANCEL_REFUSAL.get(exc.code)
     if cls is not None:
         return cls
     return RouterError if exc.error_type is not None else ComfyError

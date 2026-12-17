@@ -55,7 +55,7 @@ from typing import Any, Generic, TypeVar, cast
 
 import httpx
 
-from comfy_low.errors import ApiError, clean_request_id
+from comfy_low.errors import ApiError, _RouterCancelRefusal, clean_request_id
 from comfy_low.errors import IdempotencyKeyReuse as ProtocolIdempotencyKeyReuse
 from comfy_low.transport import (
     MODEL_RUN_TIMEOUT,
@@ -1158,8 +1158,10 @@ class Models(_ModelsBase):
                         handle._cancel_best_effort()
                     except InFlight:
                         return DetachedRequest(handle)
-                    except AlreadyCompleted:
-                        return handle.get(timeout=_CANCEL_TIMEOUT)
+                    except AlreadyCompleted as cancel_error:
+                        if isinstance(cancel_error.__cause__, _RouterCancelRefusal):
+                            return handle.get(timeout=_CANCEL_TIMEOUT)
+                        raise timeout_error from cancel_error
                     except _CANCEL_FAILURES as cancel_error:
                         raise timeout_error from cancel_error
                     raise
@@ -1480,8 +1482,10 @@ class AsyncModels(_ModelsBase):
                             await handle._cancel_best_effort()
                         except InFlight:
                             return DetachedRequest(handle)
-                        except AlreadyCompleted:
-                            return await handle.get(timeout=_CANCEL_TIMEOUT)
+                        except AlreadyCompleted as cancel_error:
+                            if isinstance(cancel_error.__cause__, _RouterCancelRefusal):
+                                return await handle.get(timeout=_CANCEL_TIMEOUT)
+                            raise timeout_error from cancel_error
                         except _CANCEL_FAILURES as cancel_error:
                             raise timeout_error from cancel_error
                         raise
