@@ -1081,9 +1081,9 @@ class Models(_ModelsBase):
         arguments: Mapping[str, Any],
         *,
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
-        timeout: float | None = None,
+        timeout: None = None,
         idempotency_key: str | None = None,
-        detach_on_timeout: Literal[False] = False,
+        detach_on_timeout: bool = True,
     ) -> dict[str, Any] | BinaryResult: ...
 
     @overload
@@ -1095,7 +1095,19 @@ class Models(_ModelsBase):
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
         timeout: float | None = None,
         idempotency_key: str | None = None,
-        detach_on_timeout: bool,
+        detach_on_timeout: Literal[False],
+    ) -> dict[str, Any] | BinaryResult: ...
+
+    @overload
+    def subscribe(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        on_queue_update: Callable[[QueueUpdate], Any] | None = None,
+        timeout: float | None,
+        idempotency_key: str | None = None,
+        detach_on_timeout: bool = True,
     ) -> dict[str, Any] | BinaryResult | DetachedRequest[RequestHandle]: ...
 
     def subscribe(
@@ -1106,7 +1118,7 @@ class Models(_ModelsBase):
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
         timeout: float | None = None,
         idempotency_key: str | None = None,
-        detach_on_timeout: bool = False,
+        detach_on_timeout: bool = True,
     ) -> dict[str, Any] | BinaryResult | DetachedRequest[RequestHandle]:
         """Queue a request, follow it to completion, and return its result.
 
@@ -1130,9 +1142,10 @@ class Models(_ModelsBase):
         running, then every poll, retry and pause, and the result fetch — with
         no server-side meaning: the queue's own timeouts are the server's.
         When it runs out this makes one bounded cancellation attempt.
-        Set ``detach_on_timeout=True`` to return a :class:`DetachedRequest`
-        when Router refuses to cancel a dispatched request. The default
-        raises ``TimeoutError`` with the original ``request_handle`` attached.
+        When Router refuses to cancel a dispatched request, a timed wait
+        returns a :class:`DetachedRequest` with the original handle. Set
+        ``detach_on_timeout=False`` to receive a ``TimeoutError`` with the
+        original ``request_handle`` attached instead.
         If Router confirms completion, the SDK collects the result and
         reports completion through the callback. Cancellation failures are
         chained to the timeout. Recovery errors carry the original handle.
@@ -1168,7 +1181,7 @@ class Models(_ModelsBase):
                     try:
                         handle._cancel_best_effort()
                     except InFlight as cancel_error:
-                        if detach_on_timeout:
+                        if timeout is not None and detach_on_timeout:
                             return DetachedRequest(handle)
                         raise timeout_error from cancel_error
                     except AlreadyCompleted as cancel_error:
@@ -1466,9 +1479,9 @@ class AsyncModels(_ModelsBase):
         arguments: Mapping[str, Any],
         *,
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
-        timeout: float | None = None,
+        timeout: None = None,
         idempotency_key: str | None = None,
-        detach_on_timeout: Literal[False] = False,
+        detach_on_timeout: bool = True,
     ) -> dict[str, Any] | BinaryResult: ...
 
     @overload
@@ -1480,7 +1493,19 @@ class AsyncModels(_ModelsBase):
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
         timeout: float | None = None,
         idempotency_key: str | None = None,
-        detach_on_timeout: bool,
+        detach_on_timeout: Literal[False],
+    ) -> dict[str, Any] | BinaryResult: ...
+
+    @overload
+    async def subscribe(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        on_queue_update: Callable[[QueueUpdate], Any] | None = None,
+        timeout: float | None,
+        idempotency_key: str | None = None,
+        detach_on_timeout: bool = True,
     ) -> dict[str, Any] | BinaryResult | DetachedRequest[AsyncRequestHandle]: ...
 
     async def subscribe(
@@ -1491,7 +1516,7 @@ class AsyncModels(_ModelsBase):
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
         timeout: float | None = None,
         idempotency_key: str | None = None,
-        detach_on_timeout: bool = False,
+        detach_on_timeout: bool = True,
     ) -> dict[str, Any] | BinaryResult | DetachedRequest[AsyncRequestHandle]:
         """Awaitable :meth:`Models.subscribe` — same arguments, same result.
 
@@ -1528,7 +1553,7 @@ class AsyncModels(_ModelsBase):
                         try:
                             await asyncio.shield(cancellation)
                         except InFlight as cancel_error:
-                            if detach_on_timeout:
+                            if timeout is not None and detach_on_timeout:
                                 return DetachedRequest(handle)
                             raise timeout_error from cancel_error
                         except AlreadyCompleted as cancel_error:

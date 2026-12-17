@@ -36,7 +36,7 @@ async def test_subscribe_recovers_after_cancel_refusal(server, cancel_status, as
     if async_client:
         async with AsyncComfy(api_key="comfyui-test-key") as client:
             result = await client.models.subscribe(
-                MODEL, INPUT, timeout=0, on_queue_update=on_update, detach_on_timeout=True
+                MODEL, INPUT, timeout=0, on_queue_update=on_update
             )
             if cancel_status == "IN_FLIGHT":
                 assert isinstance(result, DetachedRequest)
@@ -49,9 +49,7 @@ async def test_subscribe_recovers_after_cancel_refusal(server, cancel_status, as
                 assert result == state.queue_result
     else:
         with Comfy(api_key="comfyui-test-key") as client:
-            result = client.models.subscribe(
-                MODEL, INPUT, timeout=0, on_queue_update=on_update, detach_on_timeout=True
-            )
+            result = client.models.subscribe(MODEL, INPUT, timeout=0, on_queue_update=on_update)
             if cancel_status == "IN_FLIGHT":
                 assert isinstance(result, DetachedRequest)
                 assert result.request_id == state.queue_request_id
@@ -174,15 +172,21 @@ async def test_async_subscribe_does_not_cancel_twice_when_recovery_callback_abor
     assert state.queue_cancel_count == 1
 
 
-def test_subscribe_default_keeps_timeout_and_original_request_handle(server):
+@pytest.mark.parametrize("async_client", (False, True))
+async def test_subscribe_can_keep_timeout_and_original_request_handle(server, async_client):
     state = server.state
     state.queue_cancel_refusal = (
         422,
         {"request_id": state.queue_request_id, "status": "IN_FLIGHT"},
     )
     state.queue_polls_to_complete = 10_000
-    with Comfy(api_key="comfyui-test-key") as client, pytest.raises(TimeoutError) as caught:
-        client.models.subscribe(MODEL, INPUT, timeout=0)
+    with pytest.raises(TimeoutError) as caught:
+        if async_client:
+            async with AsyncComfy(api_key="comfyui-test-key") as client:
+                await client.models.subscribe(MODEL, INPUT, timeout=0, detach_on_timeout=False)
+        else:
+            with Comfy(api_key="comfyui-test-key") as client:
+                client.models.subscribe(MODEL, INPUT, timeout=0, detach_on_timeout=False)
     assert caught.value.request_handle.request_id == state.queue_request_id
     assert isinstance(caught.value.__cause__, InFlight)
 
