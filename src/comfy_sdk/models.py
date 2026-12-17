@@ -51,7 +51,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, Generic, Literal, TypeVar, cast, overload
+from typing import Any, Literal, cast, overload
 
 import httpx
 
@@ -81,6 +81,7 @@ from .model_requests import (
     _CANCEL_FAILURES,
     _CANCEL_TIMEOUT,
     AsyncRequestHandle,
+    DetachedRequest,
     QueueUpdate,
     RequestHandle,
     _completed,
@@ -91,24 +92,6 @@ from .model_requests import (
 )
 from .retry import DEFAULT_RETRY, Retrier, RetryPolicy, may_have_claimed_key
 from .router_exceptions import AlreadyCompleted, InFlight, RouterError
-
-_Handle = TypeVar("_Handle", RequestHandle, AsyncRequestHandle)
-
-
-@dataclass(frozen=True)
-class DetachedRequest(Generic[_Handle]):
-    """A dispatched request that continues after the caller's wait expires."""
-
-    handle: _Handle
-
-    @property
-    def request_id(self) -> str:
-        return self.handle.request_id
-
-    @property
-    def model(self) -> str:
-        return self.handle.model
-
 
 #: Failures the policy is even asked about. A protocol ``ApiError`` is a
 #: response the server sent, a ``RouterError`` is the same thing modelled by

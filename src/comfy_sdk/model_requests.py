@@ -45,7 +45,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 import httpx
 
@@ -1053,4 +1053,29 @@ class AsyncRequestHandle(_RequestHandleBase):
                 await asyncio.sleep(delay)
 
 
-__all__ = ["COMPLETED", "AsyncRequestHandle", "CostEstimate", "QueueUpdate", "RequestHandle"]
+_Handle = TypeVar("_Handle", RequestHandle, AsyncRequestHandle)
+
+
+@dataclass(frozen=True)
+class DetachedRequest(Generic[_Handle]):
+    """A dispatched request that continues after the caller's wait expires."""
+
+    handle: _Handle
+
+    @property
+    def request_id(self) -> str:
+        return self.handle.request_id
+
+    @property
+    def model(self) -> str:
+        return self.handle.model
+
+
+__all__ = [
+    "COMPLETED",
+    "AsyncRequestHandle",
+    "CostEstimate",
+    "DetachedRequest",
+    "QueueUpdate",
+    "RequestHandle",
+]

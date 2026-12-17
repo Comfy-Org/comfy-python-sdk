@@ -76,10 +76,11 @@ from .model_requests import (
     COMPLETED,
     AsyncRequestHandle,
     CostEstimate,
+    DetachedRequest,
     QueueUpdate,
     RequestHandle,
 )
-from .models import BinaryResult, DetachedRequest
+from .models import BinaryResult
 from .outputs import AsyncOutput, DownloadUrl, Output
 from .projects import (
     AsyncProjects,
