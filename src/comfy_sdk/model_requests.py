@@ -836,10 +836,13 @@ class RequestHandle(_RequestHandleBase):
         the response that carried the output.
         """
         _raise_for_completion(completion.raw, request_id=self._request_id)
+        deadline = None if budget is None else _now() + budget
         with translating():
             payload, headers = self._call(
                 lambda: self._low.get_model_request_result(
-                    self._model, self._request_id, **_http_timeout(budget, self._request_timeout)
+                    self._model,
+                    self._request_id,
+                    **_http_timeout(_remaining(deadline), self._request_timeout),
                 ),
                 budget=budget,
                 result_read=True,
@@ -992,10 +995,13 @@ class AsyncRequestHandle(_RequestHandleBase):
     ) -> tuple[dict[str, Any] | BinaryResult, httpx.Headers]:
         """Async :meth:`RequestHandle._collect_with_headers`."""
         _raise_for_completion(completion.raw, request_id=self._request_id)
+        deadline = None if budget is None else _now() + budget
         with translating():
             payload, headers = await self._call(
                 lambda: self._low.get_model_request_result(
-                    self._model, self._request_id, **_http_timeout(budget, self._request_timeout)
+                    self._model,
+                    self._request_id,
+                    **_http_timeout(_remaining(deadline), self._request_timeout),
                 ),
                 budget=budget,
                 result_read=True,
