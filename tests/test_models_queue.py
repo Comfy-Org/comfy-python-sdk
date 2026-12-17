@@ -813,7 +813,7 @@ def test_subscribes_timeout_cancels_before_it_raises(server, monkeypatch) -> Non
 
 
 def test_a_failing_cancel_does_not_mask_the_timeout(server, monkeypatch) -> None:
-    """Best-effort is literal: the timeout is the failure worth reporting."""
+    """The timeout preserves its type and carries the failed cancel as its cause."""
     monkeypatch.setattr("comfy_sdk.model_requests.time.sleep", lambda _s: None)
     server.state.queue_polls_to_complete = 10_000
 
@@ -823,8 +823,9 @@ def test_a_failing_cancel_does_not_mask_the_timeout(server, monkeypatch) -> None
     monkeypatch.setattr(RequestHandle, "_cancel_best_effort", _explode)
 
     with _client() as client:
-        with pytest.raises(TimeoutError):
+        with pytest.raises(TimeoutError) as raised:
             client.models.subscribe(MODEL, ARGS, timeout=0.0)
+    assert isinstance(raised.value.__cause__, ComfyError)
 
 
 def test_a_callbacks_own_timeout_error_does_not_cancel_the_request(server, monkeypatch) -> None:

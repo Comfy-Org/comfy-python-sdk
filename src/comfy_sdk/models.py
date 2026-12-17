@@ -51,7 +51,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, cast
+from typing import Any, Generic, TypeVar, cast
 
 import httpx
 
@@ -90,7 +90,25 @@ from .model_requests import (
     _request_id_of,
 )
 from .retry import DEFAULT_RETRY, Retrier, RetryPolicy, may_have_claimed_key
-from .router_exceptions import RouterError
+from .router_exceptions import AlreadyCompleted, InFlight, RouterError
+
+_Handle = TypeVar("_Handle", RequestHandle, AsyncRequestHandle)
+
+
+@dataclass(frozen=True)
+class DetachedRequest(Generic[_Handle]):
+    """A dispatched request that continues after the caller's wait expires."""
+
+    handle: _Handle
+
+    @property
+    def request_id(self) -> str:
+        return self.handle.request_id
+
+    @property
+    def model(self) -> str:
+        return self.handle.model
+
 
 #: Failures the policy is even asked about. A protocol ``ApiError`` is a
 #: response the server sent, a ``RouterError`` is the same thing modelled by
@@ -1080,7 +1098,7 @@ class Models(_ModelsBase):
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
         timeout: float | None = None,
         idempotency_key: str | None = None,
-    ) -> dict[str, Any] | BinaryResult:
+    ) -> dict[str, Any] | BinaryResult | DetachedRequest[RequestHandle]:
         """Queue a request, follow it to completion, and return its result.
 
         :meth:`submit` plus polling plus
@@ -1102,14 +1120,12 @@ class Models(_ModelsBase):
         the submit's wait excluded only where its own retry policy is already
         running, then every poll, retry and pause, and the result fetch — with
         no server-side meaning: the queue's own timeouts are the server's.
-        When it runs out this makes a best-effort
-        :meth:`~comfy_sdk.model_requests.RequestHandle.cancel` — so a caller
-        that has stopped waiting is not also still paying for a generation
-        nobody will collect — and then raises ``TimeoutError``. Best-effort is
-        literal: a cancel that itself fails is swallowed, because the timeout
-        is the failure worth reporting and a masked one would send the caller
-        looking in the wrong place. Use :meth:`submit` instead when the request
-        should outlive the caller's patience.
+        When it runs out this makes one bounded cancellation attempt. If the
+        request has dispatched, :class:`DetachedRequest` returns its original
+        handle. The run continues and can bill on completion; collect it with
+        ``detached.handle.get()``. If it just completed, the SDK collects the
+        result. An accepted cancellation raises ``TimeoutError``. A transport
+        or other cancellation failure is chained to that timeout.
 
         A completion carrying an ``error_type`` — which is how the server
         reports a failure *and* a cancellation — raises the typed router
@@ -1137,14 +1153,15 @@ class Models(_ModelsBase):
                     update = next(updates)
                 except StopIteration:
                     break
-                except TimeoutError:
+                except TimeoutError as timeout_error:
                     try:
                         handle._cancel_best_effort()
-                    except _CANCEL_FAILURES:
-                        # Best-effort is literal: the timeout is the failure
-                        # worth reporting, and a masked one sends the caller
-                        # looking in the wrong place.
-                        pass
+                    except InFlight:
+                        return DetachedRequest(handle)
+                    except AlreadyCompleted:
+                        return handle.get(timeout=_CANCEL_TIMEOUT)
+                    except _CANCEL_FAILURES as cancel_error:
+                        raise timeout_error from cancel_error
                     raise
                 completion = update
                 if on_queue_update is not None:
@@ -1431,7 +1448,7 @@ class AsyncModels(_ModelsBase):
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
         timeout: float | None = None,
         idempotency_key: str | None = None,
-    ) -> dict[str, Any] | BinaryResult:
+    ) -> dict[str, Any] | BinaryResult | DetachedRequest[AsyncRequestHandle]:
         """Awaitable :meth:`Models.subscribe` — same arguments, same result.
 
         ``on_queue_update`` may be a plain callable or a coroutine function;
@@ -1458,11 +1475,15 @@ class AsyncModels(_ModelsBase):
                         update = await anext(updates)
                     except StopAsyncIteration:
                         break
-                    except TimeoutError:
+                    except TimeoutError as timeout_error:
                         try:
                             await handle._cancel_best_effort()
-                        except _CANCEL_FAILURES:
-                            pass
+                        except InFlight:
+                            return DetachedRequest(handle)
+                        except AlreadyCompleted:
+                            return await handle.get(timeout=_CANCEL_TIMEOUT)
+                        except _CANCEL_FAILURES as cancel_error:
+                            raise timeout_error from cancel_error
                         raise
                     completion = update
                     if on_queue_update is not None:
@@ -1527,4 +1548,4 @@ class AsyncModels(_ModelsBase):
         )
 
 
-__all__ = ["Models", "AsyncModels", "BinaryResult", "RouterRunResult"]
+__all__ = ["Models", "AsyncModels", "BinaryResult", "DetachedRequest", "RouterRunResult"]

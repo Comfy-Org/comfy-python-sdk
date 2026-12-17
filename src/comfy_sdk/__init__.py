@@ -78,7 +78,7 @@ from .model_requests import (
     QueueUpdate,
     RequestHandle,
 )
-from .models import BinaryResult
+from .models import BinaryResult, DetachedRequest
 from .outputs import AsyncOutput, DownloadUrl, Output
 from .projects import (
     AsyncProjects,
@@ -185,6 +185,7 @@ __all__ = [
     "RouterError",
     "CancelRefused",
     "AlreadyCompleted",
+    "DetachedRequest",
     # retry policy
     "RetryPolicy",
     "DEFAULT_RETRY",

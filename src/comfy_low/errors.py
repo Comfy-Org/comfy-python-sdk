@@ -480,7 +480,10 @@ _CANCEL_REFUSAL_STATUS = 409
 #: one would invent buckets out of a body that was only reporting state. A new
 #: refusal shape is one entry here plus one class in
 #: ``comfy_sdk.router_exceptions``.
-_CODE_BY_CANCEL_STATUS: dict[str, str] = {"ALREADY_COMPLETED": "already_completed"}
+_CODE_BY_CANCEL_STATUS: dict[str, str] = {
+    "ALREADY_COMPLETED": "already_completed",
+    "IN_FLIGHT": "in_flight",
+}
 
 
 def _cancel_refusal_code(http_status: int, body: dict[str, Any] | None) -> str | None:

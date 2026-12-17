@@ -10,6 +10,12 @@ the fuller account of each version, including verification notes.
 
 ## [Unreleased]
 
+### Changed
+
+- A Router `models.subscribe` timeout can return a `DetachedRequest` when
+  the provider call has already started. Use the original handle to collect
+  the result. The detached run can still bill on completion.
+
 ## [0.7.0] - 2026-12-10
 
 ### Added

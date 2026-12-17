@@ -867,10 +867,16 @@ class AlreadyCompleted(CancelRefused):
     error_type = "already_completed"
 
 
+class InFlight(CancelRefused):
+    """The provider call has started and can still be collected."""
+
+    error_type = "in_flight"
+
+
 #: Cancel-refusal classes, keyed by the ``error_type`` :mod:`comfy_low.errors`
 #: derives for them. Not folded into :data:`_BY_ERROR_TYPE`, which is the
 #: contract's closed set and is asserted against the vendored spec.
-CANCEL_REFUSALS: tuple[type[CancelRefused], ...] = (AlreadyCompleted,)
+CANCEL_REFUSALS: tuple[type[CancelRefused], ...] = (AlreadyCompleted, InFlight)
 
 _BY_CANCEL_REFUSAL: dict[str, type[CancelRefused]] = {
     cls.error_type: cls for cls in CANCEL_REFUSALS
@@ -1228,6 +1234,7 @@ __all__ = [
     "ROUTER_ERROR_TYPES",
     "ROUTER_EXCEPTIONS",
     "AlreadyCompleted",
+    "InFlight",
     "BudgetCheckUnavailable",
     "BudgetExceeded",
     "ByokCredentialRejected",
