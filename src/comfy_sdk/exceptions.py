@@ -34,7 +34,7 @@ from typing import Any, TypeVar
 
 import httpx
 
-from comfy_low.errors import _CANCEL_REFUSAL_STATUS, ApiError
+from comfy_low.errors import _CANCEL_REFUSAL_STATUS, ApiError, _RouterCancelRefusal
 from comfy_low.models import JobError
 
 from ._errors import ComfyError
@@ -44,6 +44,7 @@ from .router_exceptions import (
     AlreadyCompleted,
     CancelRefused,
     Forbidden,
+    InFlight,
     InsufficientCredits,
     RateLimited,
     RouterError,
@@ -242,16 +243,12 @@ def _class_for(exc: ApiError) -> type[ComfyError]:
     Anything else stays a bare ``ComfyError`` carrying the original code.
     """
     cls = _BY_CODE.get(exc.code) or _BY_ERROR_TYPE.get(exc.code)
-    if cls is None and exc.http_status == _CANCEL_REFUSAL_STATUS:
-        # Gated on the STATUS as well as the code, which the low layer already
-        # does for the body-shape half (`_cancel_refusal_code` returns None off
-        # `409`). `_BY_CANCEL_REFUSAL` names refusals the CANCEL route answers
-        # `409` with and nothing else, but the lookup is on `exc.code`, and
-        # `code` is also whatever an envelope's `error.code` said — on any route
-        # and any status. Without this gate a `200`-adjacent `4xx` from a job or
-        # asset route whose envelope happened to say `already_completed` became
-        # `AlreadyCompleted`, which this SDK documents as benign and "the result
-        # is still collectable". That is a promise those routes never made.
+    if cls is None and (
+        isinstance(exc, _RouterCancelRefusal)
+        or (exc.http_status == _CANCEL_REFUSAL_STATUS and exc.code == "already_completed")
+    ):
+        # The typed low-level error verified the cancel reply on the original
+        # request. Keep the historical mapping for a 409 already_completed.
         cls = _BY_CANCEL_REFUSAL.get(exc.code)
     if cls is not None:
         return cls
@@ -453,6 +450,7 @@ def translating(*, idempotency_key: str | None = None) -> Iterator[None]:
 #: does. ``tests/test_exception_modules.py`` reads this list to assert it.
 __all__ = [
     "AlreadyCompleted",
+    "InFlight",
     "BlobNotFound",
     "CancelRefused",
     "ComfyError",

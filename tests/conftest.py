@@ -379,6 +379,7 @@ class ServerState:
     # `error_type` carried by the *result* body only, with the status reporting
     # a clean completion — the other half of "a 200 is not a success".
     queue_result_error_type: str | None = None
+    queue_result_unavailable: bool = False
     # Extra keys merged into the served result payload — for the case where the
     # provider's OWN native output happens to carry a field the queue envelope
     # also uses (`error_type`), with no queue envelope around it.
@@ -1134,6 +1135,13 @@ def _make_handler(state: ServerState):
 
         def _serve_queue_result(self, request_id: str) -> None:
             state.queue_result_count += 1
+            if state.queue_result_unavailable and state.queue_result_count == 1:
+                self._json(
+                    503,
+                    {"error_type": "service_unavailable", "detail": "temporarily unavailable"},
+                    headers={"Retry-After": "1", "X-Comfy-Error-Type": "service_unavailable"},
+                )
+                return
             if state.queue_result_delay:
                 threading.Event().wait(state.queue_result_delay)
             state.queue_paths.append(self.path)

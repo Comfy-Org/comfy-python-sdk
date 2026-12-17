@@ -842,6 +842,7 @@ class RequestHandle(_RequestHandleBase):
                     self._model, self._request_id, **_http_timeout(budget, self._request_timeout)
                 ),
                 budget=budget,
+                result_read=True,
             )
         # Checked again on the result body: which of the two responses carries
         # the `error_type` is the server's choice, and reading only one of them
@@ -890,6 +891,7 @@ class RequestHandle(_RequestHandleBase):
         *,
         budget: float | None = None,
         policy: RetryPolicy | None = None,
+        result_read: bool = False,
     ) -> tuple[dict[str, Any] | BinaryResult, httpx.Headers]:
         """Run one queue call under the client's retry policy.
 
@@ -901,7 +903,9 @@ class RequestHandle(_RequestHandleBase):
         ``budget`` caps that policy's elapsed budgets at what is left of the
         caller's deadline; ``policy`` substitutes another policy outright.
         """
-        retrier = Retrier(_bounded(policy or self._retry, budget), now=_now)
+        retrier = Retrier(
+            _bounded(policy or self._retry, budget), now=_now, result_read=result_read
+        )
         while True:
             try:
                 return send()
@@ -994,6 +998,7 @@ class AsyncRequestHandle(_RequestHandleBase):
                     self._model, self._request_id, **_http_timeout(budget, self._request_timeout)
                 ),
                 budget=budget,
+                result_read=True,
             )
         _raise_for_completion(payload, request_id=self._request_id, envelope_only=True)
         return payload, headers
@@ -1022,9 +1027,12 @@ class AsyncRequestHandle(_RequestHandleBase):
         *,
         budget: float | None = None,
         policy: RetryPolicy | None = None,
+        result_read: bool = False,
     ) -> tuple[dict[str, Any] | BinaryResult, httpx.Headers]:
         """Async :meth:`RequestHandle._call` — one queue call under the retry policy."""
-        retrier = Retrier(_bounded(policy or self._retry, budget), now=_now)
+        retrier = Retrier(
+            _bounded(policy or self._retry, budget), now=_now, result_read=result_read
+        )
         while True:
             try:
                 return await send()

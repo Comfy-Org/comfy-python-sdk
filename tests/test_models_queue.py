@@ -1166,3 +1166,19 @@ async def test_async_subscribe_cancellation_requests_a_remote_cancel(server, mon
             await task
 
     assert server.state.queue_cancel_count == 1
+
+
+@pytest.mark.parametrize("async_client", (False, True))
+async def test_paced_result_read_503_retries_original_get(server, fast_poll, async_client):
+    server.state.queue_result_unavailable = True
+    server.state.queue_polls_to_complete = 0
+    if async_client:
+        async with AsyncComfy(api_key="comfyui-test-key") as client:
+            handle = await client.models.submit(MODEL, ARGS)
+            assert await handle.get() == server.state.queue_result
+    else:
+        with _client() as client:
+            handle = client.models.submit(MODEL, ARGS)
+            assert handle.get() == server.state.queue_result
+    assert server.state.queue_submit_count == 1
+    assert server.state.queue_result_count == 2
