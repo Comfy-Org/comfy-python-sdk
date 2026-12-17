@@ -69,10 +69,9 @@ COMPLETED = "COMPLETED"
 #: decides that. What it buys is that anything else propagates untouched.
 _CANDIDATE_FAILURES = (ApiError, RouterError, httpx.TransportError)
 
-#: What a best-effort cancel is allowed to fail with. Narrow on purpose: this
-#: is only ever used to keep a cancel from masking the ``TimeoutError`` that
-#: prompted it, and swallowing a bare ``Exception`` there would hide a bug in
-#: this SDK just as readily as it hides an unreachable server.
+#: Expected failures from a best-effort cancel. Preserve them as the cause
+#: of a subscribe timeout, or let an external async cancellation proceed.
+#: An unexpected SDK failure still propagates.
 _CANCEL_FAILURES = (ComfyError, httpx.HTTPError)
 
 #: Ceiling, in seconds, on a server-named ``Retry-After`` between two polls.
