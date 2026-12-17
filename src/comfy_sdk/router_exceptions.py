@@ -473,10 +473,8 @@ class NoOutput(RouterError):
     Returned under ``502``: the provider answered successfully and nothing
     about the request was wrong, so the same request usually succeeds on a
     retry. ``detail`` names the model's finish reason when the provider gave
-    one. It is not a :class:`ContentPolicyViolation` (whose retry of the same
-    input is pointless) nor a :class:`ProviderError` (the provider failed).
-    Outside the released case below, it says nothing about whether the call
-    was charged.
+    one. Charge status is unknown unless ``detail`` says the request was
+    unbilled and retrying with the same key runs the request again.
 
     The retry should carry a *new* ``Idempotency-Key``: a retry with the same
     key does not run the request again. The one exception is a synchronous
@@ -492,7 +490,7 @@ class NoOutput(RouterError):
     """
 
     error_type = "no_output"
-    _spec_meaning_digest: str = "50c7fafd7f86"
+    _spec_meaning_digest: str = "01afb2427c3b"
 
 
 class PersistOutputsForbidden(RouterError):

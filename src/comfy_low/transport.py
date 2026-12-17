@@ -806,7 +806,9 @@ class _Prepared:
 
     def parse_router_cancel(self, resp: httpx.Response, request_id: str) -> dict[str, Any]:
         cancel_status = {409: "ALREADY_COMPLETED", 422: "IN_FLIGHT"}.get(resp.status_code)
-        if cancel_status is not None and "X-Comfy-Error-Type" not in resp.headers:
+        body = None
+        has_error_header = "X-Comfy-Error-Type" in resp.headers
+        if cancel_status is not None:
             try:
                 body = resp.json()
             except (ValueError, RecursionError):
@@ -818,18 +820,36 @@ class _Prepared:
                     matches_request = UUID(returned_id) == UUID(request_id)
             if (
                 isinstance(body, dict)
+                and not has_error_header
                 and matches_request
                 and body.get("status") == cancel_status
                 and "error" not in body
                 and "error_type" not in body
             ):
                 raise _RouterCancelRefusal(
-                    clean_body_excerpt(body.get("detail")) or f"HTTP {resp.status_code}",
+                    f"HTTP {resp.status_code}: {cancel_status}",
                     http_status=resp.status_code,
                     code=cancel_status.lower(),
                     request_id=_request_id(resp),
                 )
-        return self.parse_or_raise(resp, (200, 202, 204))
+        try:
+            return self.parse_or_raise(resp, (200, 202, 204))
+        except ApiError as exc:
+            # Preserve the historical bare 409 response for older deployments.
+            legacy = (
+                isinstance(body, dict)
+                and not has_error_header
+                and "request_id" not in body
+                and "error" not in body
+                and "error_type" not in body
+                and isinstance(body.get("status"), str)
+                and body["status"].upper() == "ALREADY_COMPLETED"
+            )
+            if resp.status_code == 409 and exc.code == "already_completed" and not legacy:
+                exc.code = "http_409"
+                if exc.error_type == "already_completed":
+                    exc.error_type = None
+            raise
 
     def parse_run_outcome(self, resp: httpx.Response) -> dict[str, Any] | BinaryResult | RunHandoff:
         """A model run's answer: its finished result, or the ``202`` handoff.
