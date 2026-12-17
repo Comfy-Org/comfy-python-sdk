@@ -58,6 +58,7 @@ from .exceptions import (
     Forbidden,
     HashMismatch,
     IdempotencyKeyReuse,
+    InFlight,
     InsufficientCredits,
     InvalidWorkflow,
     JobFailed,
@@ -185,6 +186,7 @@ __all__ = [
     "RouterError",
     "CancelRefused",
     "AlreadyCompleted",
+    "InFlight",
     "DetachedRequest",
     # retry policy
     "RetryPolicy",

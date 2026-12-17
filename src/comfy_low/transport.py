@@ -808,14 +808,16 @@ class _Prepared:
         if resp.status_code == 409 and "X-Comfy-Error-Type" not in resp.headers:
             try:
                 body = resp.json()
-            except ValueError:
+            except (ValueError, RecursionError):
                 body = None
-            canonical_id = request_id
-            with suppress(ValueError):
-                canonical_id = str(UUID(request_id))
+            returned_id = body.get("request_id") if isinstance(body, dict) else None
+            matches_request = returned_id == request_id
+            if not matches_request and isinstance(returned_id, str):
+                with suppress(ValueError):
+                    matches_request = UUID(returned_id) == UUID(request_id)
             if (
                 isinstance(body, dict)
-                and body.get("request_id") in (request_id, canonical_id)
+                and matches_request
                 and body.get("status") in ("IN_FLIGHT", "ALREADY_COMPLETED")
                 and "error" not in body
                 and "error_type" not in body
@@ -824,7 +826,7 @@ class _Prepared:
                     clean_body_excerpt(body.get("detail")) or "HTTP 409",
                     http_status=409,
                     code=body["status"].lower(),
-                    request_id=_request_id(resp) or body["request_id"],
+                    request_id=_request_id(resp),
                 )
         return self.parse_or_raise(resp, (200, 202, 204))
 

@@ -808,8 +808,15 @@ class RequestHandle(_RequestHandleBase):
         first collect, so a second collect is not safe to rely on there: keep
         the result you got the first time.
         """
+        return self._get(timeout)
+
+    def _get(
+        self, timeout: float | None, on_completed: Callable[[QueueUpdate], None] | None = None
+    ) -> dict[str, Any] | BinaryResult:
         deadline = None if timeout is None else _now() + timeout
         completion = _last(self.iter_events(timeout=timeout))
+        if on_completed is not None:
+            on_completed(completion)
         return self._collect(completion, budget=_remaining(deadline))
 
     def _collect(
@@ -970,11 +977,23 @@ class AsyncRequestHandle(_RequestHandleBase):
 
     async def get(self, timeout: float | None = None) -> dict[str, Any] | BinaryResult:
         """Async :meth:`RequestHandle.get` — wait, then collect or raise."""
+        return await self._get(timeout)
+
+    async def _get(
+        self,
+        timeout: float | None,
+        on_completed: Callable[[QueueUpdate], Awaitable[None] | None] | None = None,
+    ) -> dict[str, Any] | BinaryResult:
         deadline = None if timeout is None else _now() + timeout
         completion: QueueUpdate | None = None
         async for update in self.iter_events(timeout=timeout):
             completion = update
-        return await self._collect(_completed(completion), budget=_remaining(deadline))
+        completed = _completed(completion)
+        if on_completed is not None:
+            outcome = on_completed(completed)
+            if isinstance(outcome, Awaitable):
+                await outcome
+        return await self._collect(completed, budget=_remaining(deadline))
 
     async def _collect(
         self, completion: QueueUpdate, *, budget: float | None = None

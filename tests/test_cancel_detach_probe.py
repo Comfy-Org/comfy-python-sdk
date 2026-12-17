@@ -1,7 +1,10 @@
+import asyncio
+
+import httpx
 import pytest
 
-from comfy_sdk import AsyncComfy, Comfy, DetachedRequest
-from comfy_sdk.router_exceptions import InFlight, ProviderError
+from comfy_sdk import AsyncComfy, Comfy, DetachedRequest, InFlight
+from comfy_sdk.router_exceptions import ProviderError
 
 MODEL = "acme/fast-sdxl"
 INPUT = {"prompt": "a red bicycle"}
@@ -22,14 +25,17 @@ async def test_subscribe_recovers_after_cancel_refusal(server, cancel_status, as
     )
     state.queue_polls_to_complete = 10_000
 
-    def on_update(_update):
+    statuses = []
+
+    def on_update(update):
+        statuses.append(update.status)
         if cancel_status == "ALREADY_COMPLETED":
             state.queue_polls_to_complete = 0
 
     if async_client:
         async with AsyncComfy(api_key="comfyui-test-key") as client:
             result = await client.models.subscribe(
-                MODEL, INPUT, timeout=0, on_queue_update=on_update
+                MODEL, INPUT, timeout=0, on_queue_update=on_update, detach_on_timeout=True
             )
             if cancel_status == "IN_FLIGHT":
                 assert isinstance(result, DetachedRequest)
@@ -42,7 +48,9 @@ async def test_subscribe_recovers_after_cancel_refusal(server, cancel_status, as
                 assert result == state.queue_result
     else:
         with Comfy(api_key="comfyui-test-key") as client:
-            result = client.models.subscribe(MODEL, INPUT, timeout=0, on_queue_update=on_update)
+            result = client.models.subscribe(
+                MODEL, INPUT, timeout=0, on_queue_update=on_update, detach_on_timeout=True
+            )
             if cancel_status == "IN_FLIGHT":
                 assert isinstance(result, DetachedRequest)
                 assert result.request_id == state.queue_request_id
@@ -55,6 +63,8 @@ async def test_subscribe_recovers_after_cancel_refusal(server, cancel_status, as
             else:
                 assert result == state.queue_result
 
+    if cancel_status == "ALREADY_COMPLETED":
+        assert statuses[-1] == "COMPLETED"
     assert state.queue_cancel_count == 1
     assert not state.queue_canceled
     assert state.queue_submit_count == 1
@@ -98,10 +108,10 @@ async def test_subscribe_preserves_timeout_for_unverified_cancel_response(
 def test_cancel_matches_canonical_request_id(server):
     state = server.state
     request_id = "62a8970a-31f5-46ca-939c-434c986d8310"
-    state.queue_request_id = request_id.upper()
-    state.queue_cancel_refusal = (409, {"request_id": request_id, "status": "IN_FLIGHT"})
+    state.queue_request_id = request_id
+    state.queue_cancel_refusal = (409, {"request_id": request_id.upper(), "status": "IN_FLIGHT"})
     with Comfy(api_key="comfyui-test-key") as client:
-        handle = client.models.handle(MODEL, request_id.upper())
+        handle = client.models.handle(MODEL, request_id)
         with pytest.raises(InFlight):
             handle.cancel()
 
@@ -118,7 +128,58 @@ def test_cancel_after_failed_completion_returns_the_original_provider_error(serv
     def on_update(_update):
         state.queue_polls_to_complete = 0
 
-    with Comfy(api_key="comfyui-test-key") as client, pytest.raises(ProviderError):
+    with Comfy(api_key="comfyui-test-key") as client, pytest.raises(ProviderError) as caught:
         client.models.subscribe(MODEL, INPUT, timeout=0, on_queue_update=on_update)
+    assert caught.value.request_handle.request_id == state.queue_request_id
     assert state.queue_submit_count == 1
     assert state.queue_cancel_count == 1
+
+
+def test_subscribe_keeps_timeout_on_cancel_decoder_recursion_error(server, monkeypatch):
+    state = server.state
+    state.queue_cancel_refusal = (409, {"status": "IN_FLIGHT"})
+    state.queue_polls_to_complete = 10_000
+    decode_json = httpx.Response.json
+
+    def fail_cancel_decode(response, **kwargs):
+        if response.status_code == 409 and response.request.url.path.endswith("/cancel"):
+            raise RecursionError("decoder depth exceeded")
+        return decode_json(response, **kwargs)
+
+    monkeypatch.setattr(httpx.Response, "json", fail_cancel_decode)
+    with Comfy(api_key="comfyui-test-key") as client, pytest.raises(TimeoutError) as caught:
+        client.models.subscribe(MODEL, INPUT, timeout=0)
+    assert caught.value.__cause__.http_status == 409
+    assert state.queue_cancel_count == 1
+
+
+async def test_async_subscribe_does_not_cancel_twice_when_recovery_callback_aborts(server):
+    state = server.state
+    state.queue_cancel_refusal = (
+        409,
+        {"request_id": state.queue_request_id, "status": "ALREADY_COMPLETED"},
+    )
+    state.queue_polls_to_complete = 10_000
+
+    async def on_update(update):
+        if update.is_completed:
+            raise asyncio.CancelledError
+        state.queue_polls_to_complete = 0
+
+    async with AsyncComfy(api_key="comfyui-test-key") as client:
+        with pytest.raises(asyncio.CancelledError):
+            await client.models.subscribe(MODEL, INPUT, timeout=0, on_queue_update=on_update)
+    assert state.queue_cancel_count == 1
+
+
+def test_subscribe_default_keeps_timeout_and_original_request_handle(server):
+    state = server.state
+    state.queue_cancel_refusal = (
+        409,
+        {"request_id": state.queue_request_id, "status": "IN_FLIGHT"},
+    )
+    state.queue_polls_to_complete = 10_000
+    with Comfy(api_key="comfyui-test-key") as client, pytest.raises(TimeoutError) as caught:
+        client.models.subscribe(MODEL, INPUT, timeout=0)
+    assert caught.value.request_handle.request_id == state.queue_request_id
+    assert isinstance(caught.value.__cause__, InFlight)

@@ -44,6 +44,7 @@ from .router_exceptions import (
     AlreadyCompleted,
     CancelRefused,
     Forbidden,
+    InFlight,
     InsufficientCredits,
     RateLimited,
     RouterError,
@@ -454,6 +455,7 @@ def translating(*, idempotency_key: str | None = None) -> Iterator[None]:
 #: does. ``tests/test_exception_modules.py`` reads this list to assert it.
 __all__ = [
     "AlreadyCompleted",
+    "InFlight",
     "BlobNotFound",
     "CancelRefused",
     "ComfyError",

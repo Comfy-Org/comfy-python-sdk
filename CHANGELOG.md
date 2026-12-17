@@ -12,9 +12,9 @@ the fuller account of each version, including verification notes.
 
 ### Changed
 
-- A Router `models.subscribe` timeout returns a `DetachedRequest` if Router
-  has marked the request for dispatch. Keep the handle to collect the result.
-  The detached run can still bill on completion. If Router already completed
+- Router `models.subscribe` accepts `detach_on_timeout=True` to return a
+  `DetachedRequest` if Router has marked the request for dispatch. The default
+  timeout carries the original `request_handle`. The run can bill on completion. If Router already completed
   the request when cancellation arrives, `subscribe` collects the result.
 
 ## [0.7.0] - 2026-12-10
