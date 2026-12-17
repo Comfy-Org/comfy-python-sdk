@@ -1502,7 +1502,7 @@ class AsyncModels(_ModelsBase):
         deadline = None if timeout is None else _now() + timeout
         handle = await self.submit(model, arguments, idempotency_key=idempotency_key)
         completion: QueueUpdate | None = None
-        cancellation_attempted = False
+        cancellation: asyncio.Task[None] | None = None
         try:
             # ``aclosing`` for the reason ``Models.subscribe`` uses ``closing``,
             # and a sharper one: an async generator left suspended is finalised
@@ -1522,9 +1522,9 @@ class AsyncModels(_ModelsBase):
                         break
                     except TimeoutError as timeout_error:
                         setattr(timeout_error, "request_handle", handle)
-                        cancellation_attempted = True
+                        cancellation = asyncio.create_task(handle._cancel_best_effort())
                         try:
-                            await handle._cancel_best_effort()
+                            await asyncio.shield(cancellation)
                         except InFlight as cancel_error:
                             if detach_on_timeout:
                                 return DetachedRequest(handle)
@@ -1546,12 +1546,14 @@ class AsyncModels(_ModelsBase):
                         if isinstance(outcome, Awaitable):
                             await outcome
         except asyncio.CancelledError:
-            # If the caller cancels during timeout recovery, do not cancel twice.
-            if not cancellation_attempted:
-                with contextlib.suppress(*_CANCEL_FAILURES, TimeoutError, asyncio.TimeoutError):
-                    await asyncio.shield(
-                        asyncio.wait_for(handle._cancel_best_effort(), _CANCEL_TIMEOUT + 1.0)
-                    )
+            # Finish the same bounded cancellation if timeout recovery already
+            # started one. Caller cancellation still propagates.
+            if cancellation is None:
+                cancellation = asyncio.create_task(
+                    asyncio.wait_for(handle._cancel_best_effort(), _CANCEL_TIMEOUT + 1.0)
+                )
+            with contextlib.suppress(*_SUBSCRIBE_RECOVERY_FAILURES):
+                await asyncio.shield(cancellation)
             raise
         return await handle._collect(_completed(completion), budget=_remaining(deadline))
 

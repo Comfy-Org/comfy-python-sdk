@@ -954,7 +954,7 @@ class _Prepared:
             return {}
         try:
             return cast("dict[str, Any]", resp.json())
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             # A success status whose body will not decode — a proxy
             # interstitial served as 200, a response truncated mid-stream.
             # Raised as an ApiError rather than escaping as the raw

@@ -3,7 +3,7 @@ import asyncio
 import httpx
 import pytest
 
-from comfy_sdk import AsyncComfy, Comfy, DetachedRequest, InFlight
+from comfy_sdk import AsyncComfy, AsyncRequestHandle, Comfy, ComfyError, DetachedRequest, InFlight
 from comfy_sdk.router_exceptions import ProviderError
 
 MODEL = "acme/fast-sdxl"
@@ -183,3 +183,52 @@ def test_subscribe_default_keeps_timeout_and_original_request_handle(server):
         client.models.subscribe(MODEL, INPUT, timeout=0)
     assert caught.value.request_handle.request_id == state.queue_request_id
     assert isinstance(caught.value.__cause__, InFlight)
+
+
+async def test_async_cancel_finishes_if_caller_aborts_before_dispatch(server, monkeypatch):
+    state = server.state
+    state.queue_polls_to_complete = 10_000
+    started = asyncio.Event()
+    release = asyncio.Event()
+    send_cancel = AsyncRequestHandle._cancel_best_effort
+
+    async def delayed_cancel(handle):
+        started.set()
+        await release.wait()
+        await send_cancel(handle)
+
+    monkeypatch.setattr(AsyncRequestHandle, "_cancel_best_effort", delayed_cancel)
+    async with AsyncComfy(api_key="comfyui-test-key") as client:
+        task = asyncio.create_task(client.models.subscribe(MODEL, INPUT, timeout=0))
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert state.queue_cancel_count == 1
+
+
+def test_recovery_keeps_handle_when_result_decoder_fails(server, monkeypatch):
+    state = server.state
+    state.queue_cancel_refusal = (
+        409,
+        {"request_id": state.queue_request_id, "status": "ALREADY_COMPLETED"},
+    )
+    state.queue_polls_to_complete = 10_000
+    decode_json = httpx.Response.json
+
+    def fail_result_decode(response, **kwargs):
+        if response.request.url.path.endswith("/requests/" + state.queue_request_id):
+            raise RecursionError("decoder depth exceeded")
+        return decode_json(response, **kwargs)
+
+    def on_update(_update):
+        state.queue_polls_to_complete = 0
+
+    monkeypatch.setattr(httpx.Response, "json", fail_result_decode)
+    with Comfy(api_key="comfyui-test-key") as client, pytest.raises(ComfyError) as caught:
+        client.models.subscribe(MODEL, INPUT, timeout=0, on_queue_update=on_update)
+    assert caught.value.code == "invalid_response"
+    assert caught.value.request_handle.request_id == state.queue_request_id
+    assert state.queue_cancel_count == 1
