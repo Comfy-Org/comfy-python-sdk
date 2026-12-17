@@ -1522,7 +1522,9 @@ class AsyncModels(_ModelsBase):
                         break
                     except TimeoutError as timeout_error:
                         setattr(timeout_error, "request_handle", handle)
-                        cancellation = asyncio.create_task(handle._cancel_best_effort())
+                        cancellation = asyncio.create_task(
+                            asyncio.wait_for(handle._cancel_best_effort(), _CANCEL_TIMEOUT + 1.0)
+                        )
                         try:
                             await asyncio.shield(cancellation)
                         except InFlight as cancel_error:
@@ -1537,7 +1539,7 @@ class AsyncModels(_ModelsBase):
                                     setattr(recovery_error, "request_handle", handle)
                                     raise
                             raise timeout_error from cancel_error
-                        except _CANCEL_FAILURES as cancel_error:
+                        except (*_CANCEL_FAILURES, asyncio.TimeoutError) as cancel_error:
                             raise timeout_error from cancel_error
                         raise
                     completion = update
@@ -1552,7 +1554,7 @@ class AsyncModels(_ModelsBase):
                 cancellation = asyncio.create_task(
                     asyncio.wait_for(handle._cancel_best_effort(), _CANCEL_TIMEOUT + 1.0)
                 )
-            with contextlib.suppress(*_SUBSCRIBE_RECOVERY_FAILURES):
+            with contextlib.suppress(*_SUBSCRIBE_RECOVERY_FAILURES, asyncio.TimeoutError):
                 await asyncio.shield(cancellation)
             raise
         return await handle._collect(_completed(completion), budget=_remaining(deadline))

@@ -3,6 +3,7 @@ import asyncio
 import httpx
 import pytest
 
+import comfy_sdk.models
 from comfy_sdk import AsyncComfy, AsyncRequestHandle, Comfy, ComfyError, DetachedRequest, InFlight
 from comfy_sdk.router_exceptions import ProviderError
 
@@ -208,6 +209,34 @@ async def test_async_cancel_finishes_if_caller_aborts_before_dispatch(server, mo
         with pytest.raises(asyncio.CancelledError):
             await task
     assert state.queue_cancel_count == 1
+
+
+@pytest.mark.parametrize("caller_cancels", (False, True))
+async def test_async_timeout_recovery_bounds_a_stalled_cancel(server, monkeypatch, caller_cancels):
+    state = server.state
+    state.queue_polls_to_complete = 10_000
+    started = asyncio.Event()
+    stalled = asyncio.Event()
+
+    async def stalled_cancel(_handle):
+        started.set()
+        await stalled.wait()
+
+    monkeypatch.setattr(comfy_sdk.models, "_CANCEL_TIMEOUT", 0)
+    monkeypatch.setattr(AsyncRequestHandle, "_cancel_best_effort", stalled_cancel)
+    async with AsyncComfy(api_key="comfyui-test-key") as client:
+        if caller_cancels:
+            task = asyncio.create_task(client.models.subscribe(MODEL, INPUT, timeout=0))
+            await asyncio.wait_for(started.wait(), timeout=5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            with pytest.raises(TimeoutError) as caught:
+                await client.models.subscribe(MODEL, INPUT, timeout=0)
+            assert caught.value.request_handle.request_id == state.queue_request_id
+            assert isinstance(caught.value.__cause__, asyncio.TimeoutError)
+    assert started.is_set()
 
 
 def test_recovery_keeps_handle_when_result_decoder_fails(server, monkeypatch):
