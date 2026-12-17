@@ -976,7 +976,7 @@ if isinstance(result, DetachedRequest):
 `submit` + poll + `get`, in one call, for a caller who does want to wait but
 also wants to show progress. `timeout=` is a **client-side** bound with no
 server-side meaning. At that deadline the SDK makes one bounded cancel
-attempt. If the server refuses because the provider call has started,
+attempt. If the server refuses because the request is marked for dispatch,
 `subscribe` returns a `DetachedRequest`. The run continues and can bill on
 completion. Call `result.handle.get()`, or save the model and request ID for
 later collection. If the request already completed, `subscribe` collects the

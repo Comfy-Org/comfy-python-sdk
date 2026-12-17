@@ -868,7 +868,7 @@ class AlreadyCompleted(CancelRefused):
 
 
 class InFlight(CancelRefused):
-    """The provider call has started and can still be collected."""
+    """The request is marked for dispatch. Keep its handle to collect the result."""
 
     error_type = "in_flight"
 
