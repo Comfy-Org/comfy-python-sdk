@@ -36,6 +36,7 @@ from comfy_sdk.router_exceptions import (
     AlreadyCompleted,
     CancelRefused,
     ComfyError,
+    InFlight,
     InsufficientCredits,
     ModelNotFound,
     NotEnabled,
@@ -320,3 +321,45 @@ def test_an_already_completed_envelope_code_on_409_still_maps() -> None:
     # pins the boundary from the other side.
     exc = ApiError("already completed", code="already_completed", http_status=409)
     assert sdk_exceptions._class_for(exc) is AlreadyCompleted
+
+
+@pytest.mark.parametrize("async_client", (False, True))
+async def test_in_flight_cancel_refusal_matches_original_request(server, async_client):
+    server.state.queue_cancel_refusal = (
+        422,
+        {"status": "IN_FLIGHT", "request_id": server.state.queue_request_id},
+    )
+    if async_client:
+        async with AsyncComfy(retry=NO_RETRY) as client:
+            handle = await client.models.submit(MODEL, ARGS)
+            with pytest.raises(InFlight):
+                await handle.cancel()
+    else:
+        with Comfy(retry=NO_RETRY) as client:
+            handle = client.models.submit(MODEL, ARGS)
+            with pytest.raises(InFlight):
+                handle.cancel()
+    assert server.state.queue_submit_count == 1
+    assert server.state.queue_cancel_count == 1
+
+
+@pytest.mark.parametrize("async_client", (False, True))
+@pytest.mark.parametrize(
+    "body",
+    (
+        {"status": "ALREADY_COMPLETED", "request_id": "another-request"},
+        {"error": {"code": "already_completed"}},
+    ),
+)
+async def test_unverified_terminal_cancel_is_not_typed(server, async_client, body):
+    server.state.queue_cancel_refusal = (409, body)
+    with pytest.raises(ComfyError) as caught:
+        if async_client:
+            async with AsyncComfy(retry=NO_RETRY) as client:
+                handle = await client.models.submit(MODEL, ARGS)
+                await handle.cancel()
+        else:
+            with Comfy(retry=NO_RETRY) as client:
+                handle = client.models.submit(MODEL, ARGS)
+                handle.cancel()
+    assert not isinstance(caught.value, CancelRefused)

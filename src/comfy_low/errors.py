@@ -463,6 +463,11 @@ def summarise_detail(entries: Any) -> str | None:
 #: The status a cancel refusal is answered with.
 _CANCEL_REFUSAL_STATUS = 409
 
+
+class _RouterCancelRefusal(ApiError):
+    """A typed cancellation response for the exact request sent to Router."""
+
+
 #: Body ``status`` -> the ``code`` a cancel refusal is typed by. The cancel
 #: route declines in a shape that fits neither of the two this module already
 #: reads: a ``409`` whose body states a queue ``status`` and names no bucket and
@@ -480,7 +485,9 @@ _CANCEL_REFUSAL_STATUS = 409
 #: one would invent buckets out of a body that was only reporting state. A new
 #: refusal shape is one entry here plus one class in
 #: ``comfy_sdk.router_exceptions``.
-_CODE_BY_CANCEL_STATUS: dict[str, str] = {"ALREADY_COMPLETED": "already_completed"}
+_CODE_BY_CANCEL_STATUS: dict[str, str] = {
+    "ALREADY_COMPLETED": "already_completed",
+}
 
 
 def _cancel_refusal_code(http_status: int, body: dict[str, Any] | None) -> str | None:

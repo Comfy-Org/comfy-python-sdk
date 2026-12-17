@@ -33,6 +33,8 @@ from comfy_low.transport import (
     _MODEL_REQUEST_STATUS_PATH_TEMPLATE,
     _MODEL_REQUESTS_PATH_TEMPLATE,
     _MODEL_RUN_PATH_TEMPLATE,
+    AsyncComfyLow,
+    ComfyLow,
 )
 from comfy_sdk import AsyncComfy, BinaryResult, Comfy, QueueUpdate
 from comfy_sdk.exceptions import ComfyError
@@ -1166,3 +1168,37 @@ async def test_async_subscribe_cancellation_requests_a_remote_cancel(server, mon
             await task
 
     assert server.state.queue_cancel_count == 1
+
+
+@pytest.mark.parametrize("async_client", (False, True))
+async def test_paced_result_read_503_retries_original_get(
+    server, fast_poll, async_client, monkeypatch
+):
+    server.state.queue_result_unavailable = True
+    server.state.queue_polls_to_complete = 0
+    timeouts = []
+    sync_get = ComfyLow.get_model_request_result
+    async_get = AsyncComfyLow.get_model_request_result
+
+    def record_sync(self, *args, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        return sync_get(self, *args, **kwargs)
+
+    async def record_async(self, *args, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        return await async_get(self, *args, **kwargs)
+
+    monkeypatch.setattr(ComfyLow, "get_model_request_result", record_sync)
+    monkeypatch.setattr(AsyncComfyLow, "get_model_request_result", record_async)
+    if async_client:
+        async with AsyncComfy(api_key="comfyui-test-key") as client:
+            handle = await client.models.submit(MODEL, ARGS)
+            assert await handle.get(timeout=5) == server.state.queue_result
+    else:
+        with _client() as client:
+            handle = client.models.submit(MODEL, ARGS)
+            assert handle.get(timeout=5) == server.state.queue_result
+    assert server.state.queue_submit_count == 1
+    assert server.state.queue_result_count == 2
+    assert len(timeouts) == 2
+    assert 1 <= timeouts[1] < timeouts[0] - 0.8

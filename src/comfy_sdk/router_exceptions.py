@@ -473,10 +473,8 @@ class NoOutput(RouterError):
     Returned under ``502``: the provider answered successfully and nothing
     about the request was wrong, so the same request usually succeeds on a
     retry. ``detail`` names the model's finish reason when the provider gave
-    one. It is not a :class:`ContentPolicyViolation` (whose retry of the same
-    input is pointless) nor a :class:`ProviderError` (the provider failed).
-    Outside the released case below, it says nothing about whether the call
-    was charged.
+    one. Charge status is unknown unless ``detail`` says the request was
+    unbilled and retrying with the same key runs the request again.
 
     The retry should carry a *new* ``Idempotency-Key``: a retry with the same
     key does not run the request again. The one exception is a synchronous
@@ -492,7 +490,7 @@ class NoOutput(RouterError):
     """
 
     error_type = "no_output"
-    _spec_meaning_digest: str = "50c7fafd7f86"
+    _spec_meaning_digest: str = "01afb2427c3b"
 
 
 class PersistOutputsForbidden(RouterError):
@@ -835,12 +833,9 @@ class CancelRefused(RouterError):
     Nothing raises this class itself, and that is not an oversight to be fixed
     by a fallback: unlike an unknown *bucket*, which :class:`RouterError`
     catches because the response still named a bucket, a refusal shape this SDK
-    does not recognise carries nothing that identifies it as a refusal at all --
-    it is a ``409`` naming no bucket and no code, indistinguishable from any
-    other. Such a response stays an untyped ``ComfyError``, which is the honest
-    answer; typing it would be guessing. Teaching the SDK a new refusal is one
-    entry in :data:`comfy_low.errors._CODE_BY_CANCEL_STATUS` plus one subclass
-    here.
+    does not recognise may name no bucket or envelope code. The SDK validates
+    the HTTP status, body status, and original request ID before reporting a
+    typed cancellation refusal.
 
     A refusal is not necessarily a problem: cancelling is a request, not a
     guarantee, and the authoritative state is whatever
@@ -867,10 +862,16 @@ class AlreadyCompleted(CancelRefused):
     error_type = "already_completed"
 
 
+class InFlight(CancelRefused):
+    """The ``422 IN_FLIGHT`` reply. Keep the request handle to collect the result."""
+
+    error_type = "in_flight"
+
+
 #: Cancel-refusal classes, keyed by the ``error_type`` :mod:`comfy_low.errors`
 #: derives for them. Not folded into :data:`_BY_ERROR_TYPE`, which is the
 #: contract's closed set and is asserted against the vendored spec.
-CANCEL_REFUSALS: tuple[type[CancelRefused], ...] = (AlreadyCompleted,)
+CANCEL_REFUSALS: tuple[type[CancelRefused], ...] = (AlreadyCompleted, InFlight)
 
 _BY_CANCEL_REFUSAL: dict[str, type[CancelRefused]] = {
     cls.error_type: cls for cls in CANCEL_REFUSALS
@@ -1228,6 +1229,7 @@ __all__ = [
     "ROUTER_ERROR_TYPES",
     "ROUTER_EXCEPTIONS",
     "AlreadyCompleted",
+    "InFlight",
     "BudgetCheckUnavailable",
     "BudgetExceeded",
     "ByokCredentialRejected",

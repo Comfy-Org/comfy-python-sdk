@@ -414,9 +414,10 @@ class RouterRunResult:
     """
 
     replayed: bool
-    """``Idempotent-Replayed``: served from the key's record, not run again.
+    """``Idempotent-Replayed``: collected from the original keyed generation.
 
-    A replay is not billed a second time. The header is absent on a fresh run
+    A replay is not billed a second time, but a recovered response may carry
+    the original generation's only reported charge. The header is absent on a fresh run
     rather than sent as ``false``, so this is derived from its presence.
 
     The name carries no ``X-Comfy-`` prefix. The vendored contract spells it
@@ -452,7 +453,7 @@ class RouterRunResult:
       ``Decimal("0")`` is falsy.
 
     Carried as the wire string rather than parsed. The value is a decimal
-    formatted to at most 2dp, and binary ``float`` is the wrong type for a
+    formatted to at most 6dp, and binary ``float`` is the wrong type for a
     number a caller reconciles money against -- so the digits the server sent
     are handed over intact and the caller picks the numeric type (``Decimal``)
     its own reconciliation needs.

@@ -1528,3 +1528,13 @@ def test_a_key_the_contract_cannot_carry_is_refused_locally(server, bad_key: str
         with pytest.raises(ValueError):
             client.models.run(MODEL, ARGS, idempotency_key=bad_key)
     assert server.state.model_run_count == 0
+
+
+@pytest.mark.parametrize("result_read", (False, True))
+@pytest.mark.parametrize("pace", (0, 1, 20, 10**310))
+def test_result_read_503_honors_usable_pace_within_budget(result_read, pace):
+    retrier = Retrier(RetryPolicy(max_elapsed=5), now=_FakeClock(), result_read=result_read)
+    exc = ApiError(
+        "temporarily unavailable", code="service_unavailable", http_status=503, retry_after=pace
+    )
+    assert retrier.delay_before_retry(exc) == (1.0 if result_read and pace == 1 else None)

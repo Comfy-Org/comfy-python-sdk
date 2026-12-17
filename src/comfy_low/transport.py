@@ -55,19 +55,26 @@ import re
 import secrets
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from typing import Annotated, Any, BinaryIO, NoReturn, cast
 from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
+from uuid import UUID
 
 import httpx
 from pydantic import BeforeValidator, create_model
 
 from . import _multipart
-from .errors import ApiError, clean_body_excerpt, clean_request_id, error_from_envelope
+from .errors import (
+    ApiError,
+    _RouterCancelRefusal,
+    clean_body_excerpt,
+    clean_request_id,
+    error_from_envelope,
+)
 from .models import Asset, Job, JobLogs, JobWorkflowResponse
 from .sse import RawEvent, SSEDecoder
 
@@ -797,6 +804,53 @@ class _Prepared:
             return self._decode_json(resp)
         self._raise_for_response(resp)
 
+    def parse_router_cancel(self, resp: httpx.Response, request_id: str) -> dict[str, Any]:
+        cancel_status = {409: "ALREADY_COMPLETED", 422: "IN_FLIGHT"}.get(resp.status_code)
+        body = None
+        has_error_header = "X-Comfy-Error-Type" in resp.headers
+        if cancel_status is not None:
+            try:
+                body = resp.json()
+            except (ValueError, RecursionError):
+                body = None
+            returned_id = body.get("request_id") if isinstance(body, dict) else None
+            matches_request = returned_id == request_id
+            if not matches_request and isinstance(returned_id, str):
+                with suppress(ValueError):
+                    matches_request = UUID(returned_id) == UUID(request_id)
+            if (
+                isinstance(body, dict)
+                and not has_error_header
+                and matches_request
+                and body.get("status") == cancel_status
+                and "error" not in body
+                and "error_type" not in body
+            ):
+                raise _RouterCancelRefusal(
+                    f"HTTP {resp.status_code}: {cancel_status}",
+                    http_status=resp.status_code,
+                    code=cancel_status.lower(),
+                    request_id=_request_id(resp),
+                )
+        try:
+            return self.parse_or_raise(resp, (200, 202, 204))
+        except ApiError as exc:
+            # Preserve the historical bare 409 response for older deployments.
+            legacy = (
+                isinstance(body, dict)
+                and not has_error_header
+                and "request_id" not in body
+                and "error" not in body
+                and "error_type" not in body
+                and isinstance(body.get("status"), str)
+                and body["status"].upper() == "ALREADY_COMPLETED"
+            )
+            if resp.status_code == 409 and exc.code == "already_completed" and not legacy:
+                exc.code = "http_409"
+                if exc.error_type == "already_completed":
+                    exc.error_type = None
+            raise
+
     def parse_run_outcome(self, resp: httpx.Response) -> dict[str, Any] | BinaryResult | RunHandoff:
         """A model run's answer: its finished result, or the ``202`` handoff.
 
@@ -921,7 +975,7 @@ class _Prepared:
             return {}
         try:
             return cast("dict[str, Any]", resp.json())
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             # A success status whose body will not decode — a proxy
             # interstitial served as 200, a response truncated mid-stream.
             # Raised as an ApiError rather than escaping as the raw
@@ -1766,7 +1820,7 @@ class ComfyLow:
             model, request_id, _MODEL_REQUEST_CANCEL_PATH_TEMPLATE
         )
         resp = self.raw_request("PUT", url, timeout=timeout)
-        return self._p.parse_or_raise(resp, (200, 202, 204)), resp.headers
+        return self._p.parse_router_cancel(resp, request_id), resp.headers
 
     # -- models: discovery ------------------------------------------------
     def get_model_catalog(
@@ -2265,7 +2319,7 @@ class AsyncComfyLow:
             model, request_id, _MODEL_REQUEST_CANCEL_PATH_TEMPLATE
         )
         resp = await self.raw_request("PUT", url, timeout=timeout)
-        return self._p.parse_or_raise(resp, (200, 202, 204)), resp.headers
+        return self._p.parse_router_cancel(resp, request_id), resp.headers
 
     # -- models: discovery ------------------------------------------------
     async def get_model_catalog(

@@ -342,7 +342,10 @@ def retry_after_of(exc: BaseException) -> float | None:
     raw = getattr(exc, "retry_after", None)
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
-    seconds = float(raw)
+    try:
+        seconds = float(raw)
+    except OverflowError:
+        return None
     if not math.isfinite(seconds) or seconds < 0:
         return None
     return seconds
@@ -631,8 +634,10 @@ class Retrier:
         *,
         now: Callable[[], float],
         rng: Callable[[], float] = random.random,
+        result_read: bool = False,
     ) -> None:
         self._policy = policy
+        self._result_read = result_read
         self._now = now
         self._rng = rng
         self._attempts = 0
@@ -667,7 +672,15 @@ class Retrier:
         """
         failed_at = self._now()
         self._attempts += 1
-        if not self._policy.enabled or not self._policy.should_retry(exc):
+        named = retry_after_of(exc)
+        paced_result_read = (
+            self._result_read
+            and getattr(exc, "http_status", None) == 503
+            and error_bucket_of(exc) == "service_unavailable"
+            and named is not None
+            and named > 0
+        )
+        if not self._policy.enabled or not (paced_result_read or self._policy.should_retry(exc)):
             return None
         budget = (
             self._policy.collect_max_elapsed
@@ -687,7 +700,8 @@ class Retrier:
         # clients. Whether the header was *present* still decides collectability
         # over in `is_collectable` -- that is the server saying it holds a handle
         # to a generation, which a nonsense value does not retract.
-        named = retry_after_of(exc)
+        if paced_result_read and named is not None and named > remaining:
+            return None
         delay = (
             named
             if named is not None and named > 0
