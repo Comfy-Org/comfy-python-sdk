@@ -16,7 +16,7 @@ INPUT = {"prompt": "a red bicycle"}
 async def test_subscribe_recovers_after_cancel_refusal(server, cancel_status, async_client):
     state = server.state
     state.queue_cancel_refusal = (
-        409,
+        422 if cancel_status == "IN_FLIGHT" else 409,
         {
             "request_id": state.queue_request_id,
             "status": cancel_status,
@@ -78,6 +78,7 @@ async def test_subscribe_recovers_after_cancel_refusal(server, cancel_status, as
         {"status": "ALREADY_COMPLETED", "request_id": "another-request"},
         {"error": {"code": "in_flight"}},
         {"error": {"code": "already_completed"}},
+        {"status": "IN_FLIGHT", "request_id": "original"},
         {"status": "in_flight", "request_id": "original"},
         {"status": "IN_FLIGHT", "request_id": "original", "error_type": "in_flight"},
     ),
@@ -109,7 +110,7 @@ def test_cancel_matches_canonical_request_id(server):
     state = server.state
     request_id = "62a8970a-31f5-46ca-939c-434c986d8310"
     state.queue_request_id = request_id
-    state.queue_cancel_refusal = (409, {"request_id": request_id.upper(), "status": "IN_FLIGHT"})
+    state.queue_cancel_refusal = (422, {"request_id": request_id.upper(), "status": "IN_FLIGHT"})
     with Comfy(api_key="comfyui-test-key") as client:
         handle = client.models.handle(MODEL, request_id)
         with pytest.raises(InFlight):
@@ -175,7 +176,7 @@ async def test_async_subscribe_does_not_cancel_twice_when_recovery_callback_abor
 def test_subscribe_default_keeps_timeout_and_original_request_handle(server):
     state = server.state
     state.queue_cancel_refusal = (
-        409,
+        422,
         {"request_id": state.queue_request_id, "status": "IN_FLIGHT"},
     )
     state.queue_polls_to_complete = 10_000

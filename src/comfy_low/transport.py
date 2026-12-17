@@ -805,7 +805,8 @@ class _Prepared:
         self._raise_for_response(resp)
 
     def parse_router_cancel(self, resp: httpx.Response, request_id: str) -> dict[str, Any]:
-        if resp.status_code == 409 and "X-Comfy-Error-Type" not in resp.headers:
+        cancel_status = {409: "ALREADY_COMPLETED", 422: "IN_FLIGHT"}.get(resp.status_code)
+        if cancel_status is not None and "X-Comfy-Error-Type" not in resp.headers:
             try:
                 body = resp.json()
             except (ValueError, RecursionError):
@@ -818,14 +819,14 @@ class _Prepared:
             if (
                 isinstance(body, dict)
                 and matches_request
-                and body.get("status") in ("IN_FLIGHT", "ALREADY_COMPLETED")
+                and body.get("status") == cancel_status
                 and "error" not in body
                 and "error_type" not in body
             ):
                 raise _RouterCancelRefusal(
-                    clean_body_excerpt(body.get("detail")) or "HTTP 409",
-                    http_status=409,
-                    code=body["status"].lower(),
+                    clean_body_excerpt(body.get("detail")) or f"HTTP {resp.status_code}",
+                    http_status=resp.status_code,
+                    code=cancel_status.lower(),
                     request_id=_request_id(resp),
                 )
         return self.parse_or_raise(resp, (200, 202, 204))

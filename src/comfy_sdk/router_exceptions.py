@@ -835,12 +835,9 @@ class CancelRefused(RouterError):
     Nothing raises this class itself, and that is not an oversight to be fixed
     by a fallback: unlike an unknown *bucket*, which :class:`RouterError`
     catches because the response still named a bucket, a refusal shape this SDK
-    does not recognise carries nothing that identifies it as a refusal at all --
-    it is a ``409`` naming no bucket and no code, indistinguishable from any
-    other. Such a response stays an untyped ``ComfyError``, which is the honest
-    answer; typing it would be guessing. Teaching the SDK a new refusal is one
-    entry in :data:`comfy_low.errors._CODE_BY_CANCEL_STATUS` plus one subclass
-    here.
+    does not recognise may name no bucket or envelope code. The SDK validates
+    the HTTP status, body status, and original request ID before reporting a
+    typed cancellation refusal.
 
     A refusal is not necessarily a problem: cancelling is a request, not a
     guarantee, and the authoritative state is whatever
@@ -868,7 +865,7 @@ class AlreadyCompleted(CancelRefused):
 
 
 class InFlight(CancelRefused):
-    """The request is marked for dispatch. Keep its handle to collect the result."""
+    """The ``422 IN_FLIGHT`` reply. Keep the request handle to collect the result."""
 
     error_type = "in_flight"
 
