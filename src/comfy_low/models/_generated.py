@@ -61,6 +61,7 @@ class JobWorkflowResponse(BaseModel):
 class JobStatus(Enum):
     """
     Lifecycle: queued → running → succeeded | failed | expired;
+    a job sent to a deployment stays queued until a worker has it;
     a cancel request, or the deletion of the deployment the job is running
     on, moves running → canceling → canceled.
     Terminal states: succeeded, canceled, failed, expired.
@@ -473,7 +474,12 @@ class Job(BaseModel):
             description='Retention deadline — a platform property, not an API constant.'
         ),
     ]
-    queue_position: Annotated[int | None, Field(...)]
+    queue_position: Annotated[
+        int | None,
+        Field(
+            description="On a deployment, the job's place among the jobs waiting for one of its workers, oldest first; 1 is next. Null once a worker has the job, and where the serving surface does not report it."
+        ),
+    ]
     progress: Annotated[
         Progress | None,
         Field(
