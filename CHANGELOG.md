@@ -10,12 +10,22 @@ the fuller account of each version, including verification notes.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-18
+
 ### Changed
 
-- Router `models.subscribe` accepts `detach_on_timeout=True` to return a
-  `DetachedRequest` if Router has marked the request for dispatch. The default
-  timeout carries the original `request_handle`. The run can bill on completion. If Router already completed
-  the request when cancellation arrives, `subscribe` collects the result.
+- A timed Router `models.subscribe` returns a `DetachedRequest` holding the
+  original request handle when Router refuses cancellation after dispatch.
+  Set `detach_on_timeout=False` to raise a `TimeoutError` with the original
+  `request_handle` instead. The run can bill on completion. If Router confirms
+  that the request already completed, `subscribe` attempts to collect the
+  result. Recovery errors carry the original handle.
+
+### Fixed
+
+- Preserve typed in-flight and already-completed cancellation refusals, and
+  honor valid `Retry-After` delays on temporary result reads within the
+  remaining deadline.
 
 ## [0.7.0] - 2026-12-10
 
@@ -586,7 +596,8 @@ First public release of the Comfy API v2 Python SDK (`comfy-sdk`).
   upload/dedup inputs, submit, follow (poll or SSE), download outputs.
 - Sync and async clients. Python 3.10+.
 
-[unreleased]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.7.0...HEAD
+[unreleased]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Comfy-Org/comfy-python-sdk/compare/v0.4.0...v0.5.0
