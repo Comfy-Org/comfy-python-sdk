@@ -106,6 +106,18 @@ _SYNC_ON_BOTH: dict[tuple[str, str], str] = {
     ("comfy_sdk.jobs.Job", "get_outputs"): (
         "reads outputs already on the handle — no re-fetch, so nothing to await"
     ),
+    ("comfy_sdk.integrations.session.IntegrationJob", "output"): (
+        "reads outputs already on the handle, like Job.get_outputs"
+    ),
+    ("comfy_sdk.integrations.session.IntegrationJob", "outputs_by_name"): (
+        "reads outputs already on the handle, like Job.get_outputs"
+    ),
+    ("comfy_sdk.integrations.session.IntegrationJob", "outputs_of_kind"): (
+        "reads outputs already on the handle, like Job.get_outputs"
+    ),
+    ("comfy_sdk.integrations.session.IntegrationJob", "provenance"): (
+        "builds a record from state already on the handle; makes no request"
+    ),
     ("comfy_sdk.models.Models", "list"): (
         "builds a lazy AsyncModelList and fetches nothing; `async for` and its awaited "
         "page() are the I/O, so `async for m in client.models.list()` needs no extra await"

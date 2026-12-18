@@ -1,0 +1,174 @@
+{
+ "comfy_interface": {
+  "version": 1,
+  "display_name": "Seamless texture",
+  "category": "texture",
+  "description": "A square texture from a text prompt, for a material's base color. SD1.5 at 512x512.",
+  "inputs": [
+   {
+    "name": "prompt",
+    "node_id": "6",
+    "input": "text",
+    "type": "Text",
+    "label": "Prompt"
+   },
+   {
+    "name": "negative",
+    "node_id": "7",
+    "input": "text",
+    "type": "Text",
+    "label": "Negative prompt"
+   },
+   {
+    "name": "seed",
+    "node_id": "3",
+    "input": "seed",
+    "type": "Seed",
+    "default": -1
+   },
+   {
+    "name": "steps",
+    "node_id": "3",
+    "input": "steps",
+    "type": "Int",
+    "min": 1,
+    "max": 50,
+    "default": 20
+   }
+  ],
+  "outputs": [
+   {
+    "name": "albedo",
+    "node_id": "9",
+    "kind": "Image",
+    "role": "base_color",
+    "hints": {
+     "blender": {
+      "colorspace": "sRGB"
+     }
+    }
+   }
+  ],
+  "presets": [
+   {
+    "name": "Draft",
+    "values": {
+     "steps": 8
+    }
+   },
+   {
+    "name": "Final",
+    "values": {
+     "steps": 30
+    }
+   }
+  ]
+ },
+ "prompt": {
+  "3": {
+   "class_type": "KSampler",
+   "_meta": {
+    "title": "KSampler"
+   },
+   "inputs": {
+    "seed": 156680208700286,
+    "steps": 20,
+    "cfg": 8.0,
+    "sampler_name": "euler",
+    "scheduler": "normal",
+    "denoise": 1.0,
+    "model": [
+     "4",
+     0
+    ],
+    "positive": [
+     "6",
+     0
+    ],
+    "negative": [
+     "7",
+     0
+    ],
+    "latent_image": [
+     "5",
+     0
+    ]
+   }
+  },
+  "4": {
+   "class_type": "CheckpointLoaderSimple",
+   "_meta": {
+    "title": "Load Checkpoint"
+   },
+   "inputs": {
+    "ckpt_name": "v1-5-pruned-emaonly-fp16.safetensors"
+   }
+  },
+  "5": {
+   "class_type": "EmptyLatentImage",
+   "_meta": {
+    "title": "Empty Latent Image"
+   },
+   "inputs": {
+    "width": 512,
+    "height": 512,
+    "batch_size": 1
+   }
+  },
+  "6": {
+   "class_type": "CLIPTextEncode",
+   "_meta": {
+    "title": "CLIP Text Encode (Prompt)"
+   },
+   "inputs": {
+    "text": "seamless tileable texture of mossy cobblestone, top-down, flat even lighting, highly detailed",
+    "clip": [
+     "4",
+     1
+    ]
+   }
+  },
+  "7": {
+   "class_type": "CLIPTextEncode",
+   "_meta": {
+    "title": "CLIP Text Encode (Negative Prompt)"
+   },
+   "inputs": {
+    "text": "perspective, shadows, seams, borders, text, watermark, blurry",
+    "clip": [
+     "4",
+     1
+    ]
+   }
+  },
+  "8": {
+   "class_type": "VAEDecode",
+   "_meta": {
+    "title": "VAE Decode"
+   },
+   "inputs": {
+    "samples": [
+     "3",
+     0
+    ],
+    "vae": [
+     "4",
+     2
+    ]
+   }
+  },
+  "9": {
+   "class_type": "SaveImage",
+   "_meta": {
+    "title": "Save Image"
+   },
+   "inputs": {
+    "filename_prefix": "blender_texture",
+    "images": [
+     "8",
+     0
+    ]
+   }
+  }
+ }
+}

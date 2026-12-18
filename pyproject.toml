@@ -41,6 +41,9 @@ pil = ["Pillow>=10"]
 # client.realtime.connect opens a Router realtime session over a WebSocket;
 # httpx has no WebSocket support, so the upgrade needs a second library.
 realtime = ["websockets>=13"]
+# comfy_sdk.integrations.start_proxy runs comfy-api-proxy in front of a local
+# ComfyUI so the SDK can reach it over Comfy API v2.
+local = ["comfy-api-proxy>=0.1.6"]
 # Regenerating comfy_low models from the vendored spec (codegen / CI drift check).
 # Pinned: the drift gate compares byte-for-byte, so the generator version is
 # load-bearing — an unpinned bump could reformat and flag false drift.
@@ -80,6 +83,7 @@ include = [
     "tests/",
     "scripts/",
     "spec/",
+    "conformance/",
     "README.md",
     "LICENSE",
     "pyproject.toml",

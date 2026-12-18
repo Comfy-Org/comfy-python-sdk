@@ -173,6 +173,15 @@ def _resolve_env_url(var: str, default: str) -> str:
     raw = os.environ.get(var, "").strip()
     if not raw:
         return default
+    return _check_url(raw, var)
+
+
+def _check_url(raw: str, label: str) -> str:
+    """``raw`` if it is an http(s) URL with no query or fragment; else ``ValueError``.
+
+    ``label`` names where the value came from (an environment variable, or a
+    backend profile) so the message points at the thing to fix.
+    """
     parsed = urlsplit(raw)
     try:
         # urlsplit defers the port check, so a non-numeric or out-of-range one
@@ -191,7 +200,7 @@ def _resolve_env_url(var: str, default: str) -> str:
         valid = False
     if not valid:
         raise ValueError(
-            f"{var} must be an http(s) URL with no query or fragment "
+            f"{label} must be an http(s) URL with no query or fragment "
             f"(e.g. 'http://127.0.0.1:8189'); got {raw!r}"
         )
     return raw
@@ -309,12 +318,61 @@ class Comfy:
     ) -> None:
         base_url = _resolve_base_url()
         key = _resolve_api_key(api_key, base_url)
+        self._setup(
+            base_url, key, _resolve_router_base_url(), timeout, client_info, retry, project_id
+        )
+
+    @classmethod
+    def _for_target(
+        cls,
+        *,
+        base_url: str,
+        api_key: str | None,
+        router_base_url: str | None = None,
+        timeout: float | None = 30.0,
+        client_info: str | None = None,
+        retry: RetryPolicy = DEFAULT_RETRY,
+        project_id: str | None = None,
+    ) -> Comfy:
+        """A client for an explicit target, bypassing the environment. Private.
+
+        For ``comfy_sdk.integrations``, which builds one client per backend
+        profile in one process; the public constructor stays env-only. The
+        URLs are validated as ``COMFY_BASE_URL`` is, and ``api_key`` is used
+        as given (``None`` sends no credentials): the caller owns the
+        "this target needs a key" rule. ``router_base_url`` defaults to the
+        environment's Router target, as the public constructor's does.
+        """
+        client = cls.__new__(cls)
+        client._setup(
+            _check_url(base_url.strip(), "base_url"),
+            api_key,
+            _check_url(router_base_url.strip(), "router_base_url").rstrip("/")
+            if router_base_url
+            else _resolve_router_base_url(),
+            timeout,
+            client_info,
+            retry,
+            project_id,
+        )
+        return client
+
+    def _setup(
+        self,
+        base_url: str,
+        key: str | None,
+        router_base_url: str,
+        timeout: float | None,
+        client_info: str | None,
+        retry: RetryPolicy,
+        project_id: str | None = None,
+    ) -> None:
         self._low = ComfyLow(
             base_url,
             key,
             timeout=timeout,
             client_info=client_info,
-            router_base_url=_resolve_router_base_url(),
+            router_base_url=router_base_url,
             project_id=project_id,
         )
         self.assets = AssetFactory(self._low)
@@ -580,12 +638,53 @@ class AsyncComfy:
     ) -> None:
         base_url = _resolve_base_url()
         key = _resolve_api_key(api_key, base_url)
+        self._setup(
+            base_url, key, _resolve_router_base_url(), timeout, client_info, retry, project_id
+        )
+
+    @classmethod
+    def _for_target(
+        cls,
+        *,
+        base_url: str,
+        api_key: str | None,
+        router_base_url: str | None = None,
+        timeout: float | None = 30.0,
+        client_info: str | None = None,
+        retry: RetryPolicy = DEFAULT_RETRY,
+        project_id: str | None = None,
+    ) -> AsyncComfy:
+        """Async :meth:`Comfy._for_target`. Private."""
+        client = cls.__new__(cls)
+        client._setup(
+            _check_url(base_url.strip(), "base_url"),
+            api_key,
+            _check_url(router_base_url.strip(), "router_base_url").rstrip("/")
+            if router_base_url
+            else _resolve_router_base_url(),
+            timeout,
+            client_info,
+            retry,
+            project_id,
+        )
+        return client
+
+    def _setup(
+        self,
+        base_url: str,
+        key: str | None,
+        router_base_url: str,
+        timeout: float | None,
+        client_info: str | None,
+        retry: RetryPolicy,
+        project_id: str | None = None,
+    ) -> None:
         self._low = AsyncComfyLow(
             base_url,
             key,
             timeout=timeout,
             client_info=client_info,
-            router_base_url=_resolve_router_base_url(),
+            router_base_url=router_base_url,
             project_id=project_id,
         )
         self.assets = AsyncAssetFactory(self._low)

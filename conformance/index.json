@@ -1,0 +1,10 @@
+{
+ "conformance_version": 2,
+ "reference": "comfy-python-sdk",
+ "suites": {
+  "interface": 34,
+  "bind": 170,
+  "provenance": 17,
+  "model": 24
+ }
+}

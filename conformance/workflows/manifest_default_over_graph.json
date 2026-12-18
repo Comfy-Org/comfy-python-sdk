@@ -1,0 +1,22 @@
+{
+  "comfy_interface": {
+    "version": 1,
+    "display_name": "Manifest default over the saved graph",
+    "inputs": [
+      {"name": "prompt", "node_id": "6", "input": "text", "type": "Text"},
+      {"name": "steps", "node_id": "3", "input": "steps", "type": "Int", "min": 1, "max": 100, "default": 30},
+      {"name": "sampler", "node_id": "3", "input": "sampler_name", "type": "Enum", "options": ["euler", "dpmpp_2m"], "default": "dpmpp_2m"},
+      {"name": "seed", "node_id": "3", "input": "seed", "type": "Seed"}
+    ],
+    "outputs": [{"name": "image", "node_id": "9", "kind": "Image"}]
+  },
+  "prompt": {
+    "3": {"class_type": "KSampler", "inputs": {"seed": 5, "steps": 20, "cfg": 7.0, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0, "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0]}},
+    "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "model.safetensors"}},
+    "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 1}},
+    "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "a lighthouse at dusk", "clip": ["4", 1]}},
+    "7": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["4", 1]}},
+    "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+    "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyUI", "images": ["8", 0]}}
+  }
+}

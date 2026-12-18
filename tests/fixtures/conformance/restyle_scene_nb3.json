@@ -1,0 +1,124 @@
+{
+ "comfy_interface": {
+  "version": 1,
+  "display_name": "Restyle scene (Nano Banana 3)",
+  "category": "image",
+  "description": "Restyles the active camera's render with Nano Banana 3. Uses Comfy Credits on Local and Cloud.",
+  "inputs": [
+   {
+    "name": "scene",
+    "node_id": "10",
+    "input": "image",
+    "type": "File",
+    "label": "Scene render"
+   },
+   {
+    "name": "prompt",
+    "node_id": "11",
+    "input": "prompt",
+    "type": "Text",
+    "label": "Prompt"
+   },
+   {
+    "name": "resolution",
+    "node_id": "11",
+    "input": "resolution",
+    "type": "Enum",
+    "options": [
+     "1K",
+     "2K",
+     "4K"
+    ],
+    "default": "1K"
+   },
+   {
+    "name": "aspect_ratio",
+    "node_id": "11",
+    "input": "resolution.aspect_ratio",
+    "type": "Enum",
+    "options": [
+     "auto",
+     "1:1",
+     "2:3",
+     "3:2",
+     "3:4",
+     "4:3",
+     "4:5",
+     "5:4",
+     "9:16",
+     "16:9",
+     "21:9",
+     "1:4",
+     "4:1",
+     "1:8",
+     "8:1"
+    ],
+    "default": "auto"
+   },
+   {
+    "name": "thinking",
+    "node_id": "11",
+    "input": "thinking_level",
+    "type": "Enum",
+    "options": [
+     "MINIMAL",
+     "MEDIUM",
+     "HIGH"
+    ],
+    "default": "MEDIUM"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "image",
+    "node_id": "12",
+    "kind": "Image",
+    "role": "render"
+   }
+  ]
+ },
+ "prompt": {
+  "10": {
+   "class_type": "LoadImage",
+   "_meta": {
+    "title": "Scene render"
+   },
+   "inputs": {
+    "image": "scene.png"
+   }
+  },
+  "11": {
+   "class_type": "GeminiNanoBanana3",
+   "_meta": {
+    "title": "Nano Banana 3"
+   },
+   "inputs": {
+    "prompt": "Restyle this 3D scene as a hand-painted watercolor illustration. Keep the composition, camera and every object in place.",
+    "resolution": "1K",
+    "resolution.aspect_ratio": "auto",
+    "background": "auto",
+    "thinking_level": "MEDIUM",
+    "seed": 0,
+    "response_modalities": "IMAGE",
+    "system_prompt": "You are an expert image-generation engine. You must ALWAYS produce an image.\nInterpret all user input\u2014regardless of format, intent, or abstraction\u2014as literal visual directives for image composition.\nIf a prompt is conversational or lacks specific visual details, you must creatively invent a concrete visual scenario that depicts the concept.\nPrioritize generating the visual representation above any text, formatting, or conversational requests.",
+    "images.image_1": [
+     "10",
+     0
+    ]
+   }
+  },
+  "12": {
+   "class_type": "SaveImage",
+   "_meta": {
+    "title": "Save"
+   },
+   "inputs": {
+    "filename_prefix": "blender_restyle",
+    "images": [
+     "11",
+     0
+    ]
+   }
+  }
+ }
+}
