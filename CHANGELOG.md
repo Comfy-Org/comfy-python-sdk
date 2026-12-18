@@ -14,10 +14,11 @@ the fuller account of each version, including verification notes.
 
 ### Changed
 
-- A timed Router `models.subscribe` returns a `DetachedRequest` holding the
-  original request handle when Router refuses cancellation after dispatch.
-  Set `detach_on_timeout=False` to raise a `TimeoutError` with the original
-  `request_handle` instead. The run can bill on completion. If Router confirms
+- **Breaking:** A timed Router `models.subscribe` returns a `DetachedRequest`
+  holding the original request handle when Router refuses cancellation after
+  dispatch. Handle the new return type, or set `detach_on_timeout=False` to
+  raise the previous `TimeoutError`, now with the original `request_handle`
+  attached. The run can bill on completion. If Router confirms
   that the request already completed, `subscribe` attempts to collect the
   result. Recovery errors carry the original handle.
 
