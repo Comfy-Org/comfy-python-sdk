@@ -76,6 +76,7 @@ from .model_requests import (
     COMPLETED,
     AsyncRequestHandle,
     CostEstimate,
+    DetachedRequest,
     QueueUpdate,
     RequestHandle,
 )
@@ -187,6 +188,7 @@ __all__ = [
     "CancelRefused",
     "AlreadyCompleted",
     "InFlight",
+    "DetachedRequest",
     # retry policy
     "RetryPolicy",
     "DEFAULT_RETRY",

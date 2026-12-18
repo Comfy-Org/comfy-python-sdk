@@ -45,7 +45,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 import httpx
 
@@ -69,10 +69,9 @@ COMPLETED = "COMPLETED"
 #: decides that. What it buys is that anything else propagates untouched.
 _CANDIDATE_FAILURES = (ApiError, RouterError, httpx.TransportError)
 
-#: What a best-effort cancel is allowed to fail with. Narrow on purpose: this
-#: is only ever used to keep a cancel from masking the ``TimeoutError`` that
-#: prompted it, and swallowing a bare ``Exception`` there would hide a bug in
-#: this SDK just as readily as it hides an unreachable server.
+#: Expected failures from a best-effort cancel. Preserve them as the cause
+#: of a subscribe timeout, or let an external async cancellation proceed.
+#: An unexpected SDK failure still propagates.
 _CANCEL_FAILURES = (ComfyError, httpx.HTTPError)
 
 #: Ceiling, in seconds, on a server-named ``Retry-After`` between two polls.
@@ -809,8 +808,15 @@ class RequestHandle(_RequestHandleBase):
         first collect, so a second collect is not safe to rely on there: keep
         the result you got the first time.
         """
+        return self._get(timeout)
+
+    def _get(
+        self, timeout: float | None, on_completed: Callable[[QueueUpdate], None] | None = None
+    ) -> dict[str, Any] | BinaryResult:
         deadline = None if timeout is None else _now() + timeout
         completion = _last(self.iter_events(timeout=timeout))
+        if on_completed is not None:
+            on_completed(completion)
         return self._collect(completion, budget=_remaining(deadline))
 
     def _collect(
@@ -978,11 +984,23 @@ class AsyncRequestHandle(_RequestHandleBase):
 
     async def get(self, timeout: float | None = None) -> dict[str, Any] | BinaryResult:
         """Async :meth:`RequestHandle.get` — wait, then collect or raise."""
+        return await self._get(timeout)
+
+    async def _get(
+        self,
+        timeout: float | None,
+        on_completed: Callable[[QueueUpdate], Awaitable[None] | None] | None = None,
+    ) -> dict[str, Any] | BinaryResult:
         deadline = None if timeout is None else _now() + timeout
         completion: QueueUpdate | None = None
         async for update in self.iter_events(timeout=timeout):
             completion = update
-        return await self._collect(_completed(completion), budget=_remaining(deadline))
+        completed = _completed(completion)
+        if on_completed is not None:
+            outcome = on_completed(completed)
+            if isinstance(outcome, Awaitable):
+                await outcome
+        return await self._collect(completed, budget=_remaining(deadline))
 
     async def _collect(
         self, completion: QueueUpdate, *, budget: float | None = None
@@ -1049,4 +1067,29 @@ class AsyncRequestHandle(_RequestHandleBase):
                 await asyncio.sleep(delay)
 
 
-__all__ = ["COMPLETED", "AsyncRequestHandle", "CostEstimate", "QueueUpdate", "RequestHandle"]
+_Handle = TypeVar("_Handle", RequestHandle, AsyncRequestHandle)
+
+
+@dataclass(frozen=True)
+class DetachedRequest(Generic[_Handle]):
+    """A dispatched request that continues after the caller's wait expires."""
+
+    handle: _Handle
+
+    @property
+    def request_id(self) -> str:
+        return self.handle.request_id
+
+    @property
+    def model(self) -> str:
+        return self.handle.model
+
+
+__all__ = [
+    "COMPLETED",
+    "AsyncRequestHandle",
+    "CostEstimate",
+    "DetachedRequest",
+    "QueueUpdate",
+    "RequestHandle",
+]

@@ -51,11 +51,11 @@ from collections.abc import Awaitable, Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, cast
+from typing import Any, Literal, cast, overload
 
 import httpx
 
-from comfy_low.errors import ApiError, clean_request_id
+from comfy_low.errors import ApiError, _RouterCancelRefusal, clean_request_id
 from comfy_low.errors import IdempotencyKeyReuse as ProtocolIdempotencyKeyReuse
 from comfy_low.transport import (
     MODEL_RUN_TIMEOUT,
@@ -81,6 +81,7 @@ from .model_requests import (
     _CANCEL_FAILURES,
     _CANCEL_TIMEOUT,
     AsyncRequestHandle,
+    DetachedRequest,
     QueueUpdate,
     RequestHandle,
     _completed,
@@ -90,7 +91,7 @@ from .model_requests import (
     _request_id_of,
 )
 from .retry import DEFAULT_RETRY, Retrier, RetryPolicy, may_have_claimed_key
-from .router_exceptions import RouterError
+from .router_exceptions import AlreadyCompleted, InFlight, RouterError
 
 #: Failures the policy is even asked about. A protocol ``ApiError`` is a
 #: response the server sent, a ``RouterError`` is the same thing modelled by
@@ -107,6 +108,7 @@ from .router_exceptions import RouterError
 #: unreachable and turn retry into a silent no-op the day this route starts
 #: raising them, with no test failing.
 _CANDIDATE_FAILURES = (ApiError, RouterError, httpx.TransportError)
+_SUBSCRIBE_RECOVERY_FAILURES = (*_CANCEL_FAILURES, TimeoutError)
 
 #: The answer that means the resend was never going to work: the server refused
 #: the *key*, not the request. ``422`` is the v2 jobs rule
@@ -1073,6 +1075,19 @@ class Models(_ModelsBase):
             dropped_params=_dropped_params(headers.get(_DROPPED_PARAMS_HEADER)),
         )
 
+    @overload
+    def subscribe(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        on_queue_update: Callable[[QueueUpdate], Any] | None = None,
+        timeout: None = None,
+        idempotency_key: str | None = None,
+        detach_on_timeout: bool = True,
+    ) -> dict[str, Any] | BinaryResult: ...
+
+    @overload
     def subscribe(
         self,
         model: str,
@@ -1081,7 +1096,31 @@ class Models(_ModelsBase):
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
         timeout: float | None = None,
         idempotency_key: str | None = None,
-    ) -> dict[str, Any] | BinaryResult:
+        detach_on_timeout: Literal[False],
+    ) -> dict[str, Any] | BinaryResult: ...
+
+    @overload
+    def subscribe(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        on_queue_update: Callable[[QueueUpdate], Any] | None = None,
+        timeout: float | None,
+        idempotency_key: str | None = None,
+        detach_on_timeout: bool = True,
+    ) -> dict[str, Any] | BinaryResult | DetachedRequest[RequestHandle]: ...
+
+    def subscribe(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        on_queue_update: Callable[[QueueUpdate], Any] | None = None,
+        timeout: float | None = None,
+        idempotency_key: str | None = None,
+        detach_on_timeout: bool = True,
+    ) -> dict[str, Any] | BinaryResult | DetachedRequest[RequestHandle]:
         """Queue a request, follow it to completion, and return its result.
 
         :meth:`submit` plus polling plus
@@ -1103,14 +1142,14 @@ class Models(_ModelsBase):
         the submit's wait excluded only where its own retry policy is already
         running, then every poll, retry and pause, and the result fetch — with
         no server-side meaning: the queue's own timeouts are the server's.
-        When it runs out this makes a best-effort
-        :meth:`~comfy_sdk.model_requests.RequestHandle.cancel` — so a caller
-        that has stopped waiting is not also still paying for a generation
-        nobody will collect — and then raises ``TimeoutError``. Best-effort is
-        literal: a cancel that itself fails is swallowed, because the timeout
-        is the failure worth reporting and a masked one would send the caller
-        looking in the wrong place. Use :meth:`submit` instead when the request
-        should outlive the caller's patience.
+        When it runs out this makes one bounded cancellation attempt.
+        When Router refuses to cancel a dispatched request, a timed wait
+        returns a :class:`DetachedRequest` with the original handle. Set
+        ``detach_on_timeout=False`` to receive a ``TimeoutError`` with the
+        original ``request_handle`` attached instead.
+        If Router confirms completion, the SDK collects the result and
+        reports completion through the callback. Cancellation failures are
+        chained to the timeout. Recovery errors carry the original handle.
 
         A completion carrying an ``error_type`` — which is how the server
         reports a failure *and* a cancellation — raises the typed router
@@ -1138,14 +1177,24 @@ class Models(_ModelsBase):
                     update = next(updates)
                 except StopIteration:
                     break
-                except TimeoutError:
+                except TimeoutError as timeout_error:
+                    setattr(timeout_error, "request_handle", handle)
                     try:
                         handle._cancel_best_effort()
-                    except _CANCEL_FAILURES:
-                        # Best-effort is literal: the timeout is the failure
-                        # worth reporting, and a masked one sends the caller
-                        # looking in the wrong place.
-                        pass
+                    except InFlight as cancel_error:
+                        if timeout is not None and detach_on_timeout:
+                            return DetachedRequest(handle)
+                        raise timeout_error from cancel_error
+                    except AlreadyCompleted as cancel_error:
+                        if isinstance(cancel_error.__cause__, _RouterCancelRefusal):
+                            try:
+                                return handle._get(_CANCEL_TIMEOUT, on_queue_update)
+                            except _SUBSCRIBE_RECOVERY_FAILURES as recovery_error:
+                                setattr(recovery_error, "request_handle", handle)
+                                raise
+                        raise timeout_error from cancel_error
+                    except _CANCEL_FAILURES as cancel_error:
+                        raise timeout_error from cancel_error
                     raise
                 completion = update
                 if on_queue_update is not None:
@@ -1424,6 +1473,19 @@ class AsyncModels(_ModelsBase):
             dropped_params=_dropped_params(headers.get(_DROPPED_PARAMS_HEADER)),
         )
 
+    @overload
+    async def subscribe(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        on_queue_update: Callable[[QueueUpdate], Any] | None = None,
+        timeout: None = None,
+        idempotency_key: str | None = None,
+        detach_on_timeout: bool = True,
+    ) -> dict[str, Any] | BinaryResult: ...
+
+    @overload
     async def subscribe(
         self,
         model: str,
@@ -1432,7 +1494,31 @@ class AsyncModels(_ModelsBase):
         on_queue_update: Callable[[QueueUpdate], Any] | None = None,
         timeout: float | None = None,
         idempotency_key: str | None = None,
-    ) -> dict[str, Any] | BinaryResult:
+        detach_on_timeout: Literal[False],
+    ) -> dict[str, Any] | BinaryResult: ...
+
+    @overload
+    async def subscribe(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        on_queue_update: Callable[[QueueUpdate], Any] | None = None,
+        timeout: float | None,
+        idempotency_key: str | None = None,
+        detach_on_timeout: bool = True,
+    ) -> dict[str, Any] | BinaryResult | DetachedRequest[AsyncRequestHandle]: ...
+
+    async def subscribe(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        on_queue_update: Callable[[QueueUpdate], Any] | None = None,
+        timeout: float | None = None,
+        idempotency_key: str | None = None,
+        detach_on_timeout: bool = True,
+    ) -> dict[str, Any] | BinaryResult | DetachedRequest[AsyncRequestHandle]:
         """Awaitable :meth:`Models.subscribe` — same arguments, same result.
 
         ``on_queue_update`` may be a plain callable or a coroutine function;
@@ -1442,6 +1528,7 @@ class AsyncModels(_ModelsBase):
         deadline = None if timeout is None else _now() + timeout
         handle = await self.submit(model, arguments, idempotency_key=idempotency_key)
         completion: QueueUpdate | None = None
+        cancellation: asyncio.Task[None] | None = None
         try:
             # ``aclosing`` for the reason ``Models.subscribe`` uses ``closing``,
             # and a sharper one: an async generator left suspended is finalised
@@ -1459,11 +1546,27 @@ class AsyncModels(_ModelsBase):
                         update = await anext(updates)
                     except StopAsyncIteration:
                         break
-                    except TimeoutError:
+                    except TimeoutError as timeout_error:
+                        setattr(timeout_error, "request_handle", handle)
+                        cancellation = asyncio.create_task(
+                            asyncio.wait_for(handle._cancel_best_effort(), _CANCEL_TIMEOUT + 1.0)
+                        )
                         try:
-                            await handle._cancel_best_effort()
-                        except _CANCEL_FAILURES:
-                            pass
+                            await asyncio.shield(cancellation)
+                        except InFlight as cancel_error:
+                            if timeout is not None and detach_on_timeout:
+                                return DetachedRequest(handle)
+                            raise timeout_error from cancel_error
+                        except AlreadyCompleted as cancel_error:
+                            if isinstance(cancel_error.__cause__, _RouterCancelRefusal):
+                                try:
+                                    return await handle._get(_CANCEL_TIMEOUT, on_queue_update)
+                                except _SUBSCRIBE_RECOVERY_FAILURES as recovery_error:
+                                    setattr(recovery_error, "request_handle", handle)
+                                    raise
+                            raise timeout_error from cancel_error
+                        except (*_CANCEL_FAILURES, asyncio.TimeoutError) as cancel_error:
+                            raise timeout_error from cancel_error
                         raise
                     completion = update
                     if on_queue_update is not None:
@@ -1471,16 +1574,14 @@ class AsyncModels(_ModelsBase):
                         if isinstance(outcome, Awaitable):
                             await outcome
         except asyncio.CancelledError:
-            # The task was cancelled from outside while the request is still
-            # queued or running. `subscribe` has exposed neither the handle nor
-            # its key, so the caller has no way back to a generation that would
-            # otherwise keep running — and keep billing — after they stopped
-            # waiting for it. One shielded, bounded best-effort cancel, exactly
-            # as on the timeout path, then the cancellation proceeds.
-            with contextlib.suppress(*_CANCEL_FAILURES, TimeoutError, asyncio.TimeoutError):
-                await asyncio.shield(
+            # Finish the same bounded cancellation if timeout recovery already
+            # started one. Caller cancellation still propagates.
+            if cancellation is None:
+                cancellation = asyncio.create_task(
                     asyncio.wait_for(handle._cancel_best_effort(), _CANCEL_TIMEOUT + 1.0)
                 )
+            with contextlib.suppress(*_SUBSCRIBE_RECOVERY_FAILURES, asyncio.TimeoutError):
+                await asyncio.shield(cancellation)
             raise
         return await handle._collect(_completed(completion), budget=_remaining(deadline))
 
@@ -1528,4 +1629,4 @@ class AsyncModels(_ModelsBase):
         )
 
 
-__all__ = ["Models", "AsyncModels", "BinaryResult", "RouterRunResult"]
+__all__ = ["Models", "AsyncModels", "BinaryResult", "DetachedRequest", "RouterRunResult"]

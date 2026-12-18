@@ -961,20 +961,32 @@ locally before anything is sent.
 ### `models.subscribe` — submit, follow, collect
 
 ```python
+from comfy_sdk import DetachedRequest
+
 def on_update(update):
     print(update.status, update.queue_position)
 
 result = client.models.subscribe(
-    "fal-ai/flux-pro", {"prompt": "a cat"}, on_queue_update=on_update, timeout=300
+    "fal-ai/flux-pro", {"prompt": "a cat"}, on_queue_update=on_update, timeout=300,
 )
+if isinstance(result, DetachedRequest):
+    request_id = result.request_id  # keep this ID to collect later
 ```
 
 `submit` + poll + `get`, in one call, for a caller who does want to wait but
-also wants to show progress. `timeout=` is a **client-side** bound with no
-server-side meaning; when it runs out, `subscribe` makes a best-effort
-`cancel()` — so a caller who has stopped waiting is not still paying for a
-generation nobody will collect — and then raises `TimeoutError`. Use `submit`
-when the request should outlive the caller's patience.
+also wants to show progress. `timeout=` sets a client-side wait budget. At
+that deadline the SDK makes one bounded cancel attempt. If Router refuses
+because the request is marked for dispatch, the timed subscription returns a
+`DetachedRequest`. The detached run continues and is billed on successful completion. Call
+`result.handle.get()`, or save the model and request ID for later collection.
+Set `detach_on_timeout=False` to get a `TimeoutError` with the original
+`request_handle` attached.
+If Router reports the same request already completed, the SDK makes a bounded
+collection attempt. An accepted cancellation still raises `TimeoutError`.
+
+Cancelling the calling async task propagates its cancellation. Use `submit`
+and persist the handle first if you need to recover a generation after
+cancelling that task.
 
 Each `submit` **call** mints one fresh `Idempotency-Key`: two deliberate
 submits of the same input are two requests, while a transport-level retry
