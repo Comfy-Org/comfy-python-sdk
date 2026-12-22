@@ -494,22 +494,40 @@ class NoOutput(RouterError):
 
 
 class PersistOutputsForbidden(RouterError):
-    """A queued submit asked to save its output into the Comfy Cloud
-    workspace (``persist_outputs=true``) from a workspace with zero data
-    retention enabled.
+    """A request asked to save its output into the Comfy Cloud workspace
+    (``persist_outputs=true``) from a workspace with zero data retention
+    enabled.
 
     Saving an output into the workspace would keep it, so such a workspace can
     never use the option. Returned under ``403``, which it shares with
     :class:`Forbidden` and :class:`NotEnabled`, and it is neither: not a
     judgement about the credential and not a rollout state. It does not clear
-    on its own, so do not retry the same submit. Nothing was queued and
-    nothing was charged. Submit again without ``persist_outputs`` to run the
-    request without saving its output, or ask a workspace admin about the
+    on its own, so do not retry the same request. Nothing was run or queued,
+    and nothing was charged. Submit again without ``persist_outputs`` to run
+    the request without saving its output, or ask a workspace admin about the
     workspace's retention setting.
     """
 
     error_type = "persist_outputs_forbidden"
-    _spec_meaning_digest: str = "0c4e897cc21c"
+    _spec_meaning_digest: str = "261ba131aa23"
+
+
+class PersistOutputsSaveFailed(RouterError):
+    """A synchronous run sent with ``persist_outputs=true`` succeeded, but
+    saving its outputs into the workspace did not finish.
+
+    It is a fact about the save, not about the generation. Router reports it
+    only when the request is looked up, never on the run's own response, which
+    is a ``200`` with the model's output whatever becomes of the save.
+
+    It says nothing about the charge: the run is charged as usual, and saving
+    adds nothing to that. Do not run the request again to retry the save,
+    because that starts and charges a new generation. Download the output from
+    the original response while its links last.
+    """
+
+    error_type = "persist_outputs_save_failed"
+    _spec_meaning_digest: str = "2bf714e68a20"
 
 
 # -- transport-level buckets -------------------------------------------------
@@ -881,9 +899,9 @@ _BY_CANCEL_REFUSAL: dict[str, type[CancelRefused]] = {
 #: Every class in the closed set, in the order the error set declares it --
 #: mostly the request-level buckets, then the transport-level ones, but the
 #: spec places ``budget_check_unavailable`` beside ``budget_exceeded`` and
-#: appends ``byok_credential_rejected``, ``no_output`` and
-#: ``persist_outputs_forbidden`` last, so the tier sections above do not
-#: dictate it. The order is the
+#: appends ``byok_credential_rejected``, ``no_output``,
+#: ``persist_outputs_forbidden`` and ``persist_outputs_save_failed`` last, so
+#: the tier sections above do not dictate it. The order is the
 #: vendored spec's ``x-comfy-error-types`` order, and
 #: ``tests/test_router_spec_contract.py`` asserts that -- so this tuple cannot
 #: drift from the contract two SDKs generate their surface from.
@@ -913,6 +931,7 @@ ROUTER_EXCEPTIONS: tuple[type[RouterError], ...] = (
     ByokCredentialRejected,
     NoOutput,
     PersistOutputsForbidden,
+    PersistOutputsSaveFailed,
 )
 
 _BY_ERROR_TYPE: dict[str, type[RouterError]] = {cls.error_type: cls for cls in ROUTER_EXCEPTIONS}
@@ -1248,6 +1267,7 @@ __all__ = [
     "NoOutput",
     "NotEnabled",
     "PersistOutputsForbidden",
+    "PersistOutputsSaveFailed",
     "ProviderError",
     "ProviderTimeout",
     "QueueBacklogFull",

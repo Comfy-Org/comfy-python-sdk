@@ -37,6 +37,7 @@ from comfy_sdk.router_exceptions import (
     NoOutput,
     NotEnabled,
     PersistOutputsForbidden,
+    PersistOutputsSaveFailed,
     ProviderError,
     ProviderTimeout,
     QueueBacklogFull,
@@ -90,6 +91,9 @@ CASES: list[tuple[str, int, type[RouterError]]] = [
     ("byok_credential_rejected", 401, ByokCredentialRejected),
     ("no_output", 502, NoOutput),
     ("persist_outputs_forbidden", 403, PersistOutputsForbidden),
+    # No failing status of its own: the contract reports it only on a lookup of
+    # a run that was answered 200, so the 200 here is the lookup's.
+    ("persist_outputs_save_failed", 200, PersistOutputsSaveFailed),
 ]
 
 # Deliberately not in the set this SDK version knows: a later milestone adds it,
