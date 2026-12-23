@@ -259,8 +259,8 @@ class Asset(_AssetBase):
         whenever there is no expiry to read — always on a self-hosted backend,
         and also for a signed URL in a format this SDK does not parse — so
         treat ``None`` as "unknown", not "never expires". It is unrelated to
-        this handle's ``expires_at`` property, which is the asset's *retention*
-        deadline.
+        this handle's ``expires_at`` property, which is when the asset's
+        content may stop being served.
         """
         self.commit()
         assert self._id is not None
