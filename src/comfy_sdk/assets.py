@@ -131,8 +131,8 @@ class _AssetBase:
 
     @property
     def expires_at(self) -> datetime | None:
-        """Retention deadline for this asset, or ``None`` if it doesn't
-        expire."""
+        """When this asset's content may stop being served, or ``None`` if it
+        doesn't expire."""
         return self._expires_at
 
     def _apply(self, asset: LowAsset) -> None:

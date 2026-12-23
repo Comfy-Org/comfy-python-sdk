@@ -260,8 +260,8 @@ uploaded asset when it runs the workflow.
 
 Once committed, an asset also carries `job_id` — the id of the job that
 produced it, or `None` for an asset with no producing job (e.g. a plain
-upload) — and `expires_at`, its retention deadline, or `None` if it doesn't
-expire.
+upload) — and `expires_at`, when its content may stop being served, or `None`
+if it doesn't expire.
 
 An uploaded asset can also hand out a directly-fetchable URL for its bytes —
 `asset.get_download_url()`, the same `DownloadUrl` an output returns (it
@@ -353,7 +353,7 @@ job = client.jobs.get(job_id)
 wf = job.get_workflow()
 match wf.format:
     case "api":   ...   # the executed graph; frontend-only nodes already resolved away
-    case "save":  ...   # the authoring workflow at the pinned version, canvas layout intact
+    case "save":  ...   # the saved authoring workflow the job's canvas was checked against
 ```
 
 `format` discriminates the shape of `wf.graph`, so branch on it rather than

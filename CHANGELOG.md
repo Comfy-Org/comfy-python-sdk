@@ -10,6 +10,20 @@ the fuller account of each version, including verification notes.
 
 ## [Unreleased]
 
+### Added
+
+- `get_asset_lineage`, `get_asset_lineage_sources` and `get_job_inputs` on `ComfyLow` and
+  `AsyncComfyLow`, for `GET /api/v2/assets/{id}/lineage`, its `/sources` page and
+  `GET /api/v2/jobs/{id}/inputs`: where an asset, or each input of a job, came from. Comfy Cloud
+  only and enabled per workspace. Elsewhere they raise `ApiError`: `404` where the workspace does
+  not have it, `501` on a deployment or a self-hosted server.
+- The synced v2 spec's lineage models, and the saved-workflow fields on `JobWorkflowResponse`.
+
+### Changed
+
+- The documented meaning of `expires_at` on jobs and assets follows the synced spec: it is when
+  content may stop being served, and a job's record stays past it.
+
 ## [0.8.0] - 2026-12-18
 
 ### Changed

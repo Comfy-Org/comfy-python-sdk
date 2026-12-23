@@ -75,7 +75,15 @@ from .errors import (
     clean_request_id,
     error_from_envelope,
 )
-from .models import Asset, Job, JobLogs, JobWorkflowResponse
+from .models import (
+    Asset,
+    AssetLineageResponse,
+    AssetLineageSourcesResponse,
+    Job,
+    JobInputsResponse,
+    JobLogs,
+    JobWorkflowResponse,
+)
 from .sse import RawEvent, SSEDecoder
 
 _API = "/api/v2"
@@ -1176,6 +1184,18 @@ def _jobs_list_path(
     return f"/jobs?{query}" if query else "/jobs"
 
 
+def _lineage_sources_path(
+    asset_id: str, slot_ref: str, *, cursor: str | None = None, limit: int | None = None
+) -> str:
+    """Sans-IO path (with query) for ``GET /api/v2/assets/{id}/lineage/sources``."""
+    params = [("slot_ref", slot_ref)]
+    if cursor is not None:
+        params.append(("cursor", cursor))
+    if limit is not None:
+        params.append(("limit", str(limit)))
+    return f"/assets/{asset_id}/lineage/sources?{urlencode(params)}"
+
+
 def _project_path(project_id: str, *rest: str) -> str:
     segment = _path_segment("project_id", validate_project_id(project_id))
     return "/".join((_PROJECTS_PATH, segment, *rest))
@@ -1497,6 +1517,35 @@ class ComfyLow:
             self._p.parse_or_raise(resp, (200, 206))
         raise AssertionError("unreachable: parse_or_raise always raises for a non-ok status")
 
+    def get_asset_lineage(self, asset_id: str, *, timeout: Any = _UNSET) -> AssetLineageResponse:
+        """GET /api/v2/assets/{id}/lineage — where an asset came from, one step back.
+
+        Comfy Cloud only, and enabled per workspace: a workspace without it
+        answers ``404`` ``asset_not_found``, the same as an unknown asset, and
+        any other surface answers ``501`` ``not_implemented``.
+        """
+        resp = self.raw_request("GET", f"/assets/{asset_id}/lineage", timeout=timeout)
+        return AssetLineageResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
+
+    def get_asset_lineage_sources(
+        self,
+        asset_id: str,
+        slot_ref: str,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        timeout: Any = _UNSET,
+    ) -> AssetLineageSourcesResponse:
+        """GET /api/v2/assets/{id}/lineage/sources — more candidates for one slot.
+
+        ``slot_ref`` is the opaque token :meth:`get_asset_lineage` returned for
+        that input. ``next_cursor`` is ``None`` on the last page; pass it back
+        unchanged as ``cursor`` for the next one.
+        """
+        path = _lineage_sources_path(asset_id, slot_ref, cursor=cursor, limit=limit)
+        resp = self.raw_request("GET", path, timeout=timeout)
+        return AssetLineageSourcesResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
+
     # -- jobs -------------------------------------------------------------
     def post_jobs(
         self,
@@ -1601,6 +1650,16 @@ class ComfyLow:
         )
         resp = self.raw_request("GET", path, timeout=timeout)
         return JobWorkflowResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
+
+    def get_job_inputs(self, job_id: str, *, timeout: Any = _UNSET) -> JobInputsResponse:
+        """GET /api/v2/jobs/{id}/inputs — a job's inputs and where each came from.
+
+        Availability follows :meth:`get_asset_lineage`, with ``job_not_found``
+        as the ``404`` code. When ``inputs_recorded`` is false, an empty
+        ``inputs`` does not mean the job read nothing.
+        """
+        resp = self.raw_request("GET", f"/jobs/{job_id}/inputs", timeout=timeout)
+        return JobInputsResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
 
     # -- projects (preview) -----------------------------------------------
     # Not in spec/openapi.yaml yet, so outside OPERATION_IDS; routes live under
@@ -2131,6 +2190,27 @@ class AsyncComfyLow:
             self._p.parse_or_raise(resp, (200, 206))
         raise AssertionError("unreachable: parse_or_raise always raises for a non-ok status")
 
+    async def get_asset_lineage(
+        self, asset_id: str, *, timeout: Any = _UNSET
+    ) -> AssetLineageResponse:
+        """Async :meth:`ComfyLow.get_asset_lineage`."""
+        resp = await self.raw_request("GET", f"/assets/{asset_id}/lineage", timeout=timeout)
+        return AssetLineageResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
+
+    async def get_asset_lineage_sources(
+        self,
+        asset_id: str,
+        slot_ref: str,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        timeout: Any = _UNSET,
+    ) -> AssetLineageSourcesResponse:
+        """Async :meth:`ComfyLow.get_asset_lineage_sources`."""
+        path = _lineage_sources_path(asset_id, slot_ref, cursor=cursor, limit=limit)
+        resp = await self.raw_request("GET", path, timeout=timeout)
+        return AssetLineageSourcesResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
+
     async def post_jobs(
         self,
         workflow: dict[str, Any],
@@ -2212,6 +2292,11 @@ class AsyncComfyLow:
         )
         resp = await self.raw_request("GET", path, timeout=timeout)
         return JobWorkflowResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
+
+    async def get_job_inputs(self, job_id: str, *, timeout: Any = _UNSET) -> JobInputsResponse:
+        """Async :meth:`ComfyLow.get_job_inputs`."""
+        resp = await self.raw_request("GET", f"/jobs/{job_id}/inputs", timeout=timeout)
+        return JobInputsResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
 
     # -- projects (preview; mirrors :class:`ComfyLow`) ----------------------
     async def list_projects(self, *, timeout: Any = _UNSET) -> dict[str, Any]:

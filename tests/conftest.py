@@ -153,6 +153,11 @@ class ServerState:
     )
     job_workflow_format: str = "api"
     job_workflow_not_found: bool = False
+    # The body all three lineage reads answer with (GET /assets/{id}/lineage, its
+    # /sources page and GET /jobs/{id}/inputs), or a (status, code) refusal.
+    lineage_body: dict[str, Any] = field(default_factory=dict)
+    lineage_error: tuple[int, str] | None = None
+    lineage_paths: list[str] = field(default_factory=list)
 
     # --- POST /v2/models/{provider}/{model} (the awaited model run) ---
     # The provider's native payload the run resolves to. Deliberately not a
@@ -771,6 +776,16 @@ def _make_handler(state: ServerState):
                     self._redirect(state.redirect_content_to)
                 else:
                     self._serve_content()
+                return
+            if re.match(
+                r"/api/v2/(assets/[^/]+/lineage(/sources)?|jobs/[^/]+/inputs)$",
+                urlsplit(self.path).path,
+            ):
+                state.lineage_paths.append(self.path)
+                if state.lineage_error is not None:
+                    self._err(*state.lineage_error)
+                else:
+                    self._json(200, state.lineage_body)
                 return
             m = re.match(r"/api/v2/assets/([^/]+)$", self.path)
             if m:

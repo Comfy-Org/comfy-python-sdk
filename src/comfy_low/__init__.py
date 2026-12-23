@@ -46,12 +46,15 @@ OPERATION_IDS: frozenset[str] = frozenset(
         "getAsset",
         "deleteAsset",
         "getAssetContent",
+        "getAssetLineage",
+        "getAssetLineageSources",
         "postJobs",
         "listJobs",
         "getJob",
         "getJobWorkflow",
         "getJobLogs",
         "getJobEvents",
+        "getJobInputs",
         "cancelJob",
     }
 )
@@ -64,12 +67,15 @@ OPERATION_METHODS: dict[str, str] = {
     "getAsset": "get_asset",
     "deleteAsset": "delete_asset",
     "getAssetContent": "get_asset_content",
+    "getAssetLineage": "get_asset_lineage",
+    "getAssetLineageSources": "get_asset_lineage_sources",
     "postJobs": "post_jobs",
     "listJobs": "list_jobs",
     "getJob": "get_job",
     "getJobWorkflow": "get_job_workflow",
     "getJobLogs": "get_job_logs",
     "getJobEvents": "get_job_events",
+    "getJobInputs": "get_job_inputs",
     "cancelJob": "cancel_job",
 }
 
