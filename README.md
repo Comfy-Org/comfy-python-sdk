@@ -373,7 +373,8 @@ from comfy_low import ComfyLow
 
 with ComfyLow("https://cloud.comfy.org", api_key="...") as low:
     lineage = low.get_asset_lineage(asset_id)   # the asset, its job and that job's inputs
-    inputs = low.get_job_inputs(job_id)         # the same inputs, looked up by job
+    if lineage.job:                             # None when there is none you can read
+        inputs = low.get_job_inputs(lineage.job.id)  # the same inputs, looked up by job id
     for item in lineage.inputs:
         if item.truncated and item.slot_ref:    # more candidates than `item.groups` lists
             page = low.get_asset_lineage_sources(asset_id, item.slot_ref, limit=50)
@@ -383,7 +384,8 @@ with ComfyLow("https://cloud.comfy.org", api_key="...") as low:
 Lineage is a Comfy Cloud feature enabled per workspace. Where it is not enabled,
 these raise a `comfy_low.ApiError` with `http_status` 404, the same as for an
 unknown asset or job. Self-hosted servers and deployments answer 501
-(`code` `"not_implemented"`).
+(`code` `"not_implemented"`); self-hosted versions released before these routes
+answer 404.
 
 ## Labelling jobs with metadata
 

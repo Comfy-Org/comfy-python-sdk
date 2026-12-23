@@ -24,7 +24,7 @@ JOB_ID = "22222222-2222-4222-8222-222222222222"
 GROUP = {
     "count": 1,
     "asset_ids": [ASSET_ID],
-    "sources": [{"asset_id": ASSET_ID, "job_id": None}],
+    "sources": [{"asset_id": ASSET_ID, "job_id": JOB_ID}],
     "sources_truncated": False,
     "edit": {"via": "edited", "claimed": True},
 }
@@ -124,10 +124,9 @@ async def test_get_asset_lineage_sources_omits_unset_parameters(server, is_async
 
 
 @pytest.mark.parametrize("is_async", [False, True])
-@pytest.mark.parametrize("job", [JOB_ID, f"/api/v2/jobs/{JOB_ID}/inputs"])
-async def test_get_job_inputs(server, is_async: bool, job: str) -> None:
+async def test_get_job_inputs(server, is_async: bool) -> None:
     server.state.lineage_body = INPUTS
-    result = await _call(server, is_async, "get_job_inputs", job)
+    result = await _call(server, is_async, "get_job_inputs", JOB_ID)
     assert isinstance(result, JobInputsResponse)
     assert result.inputs[0].slot_ref == "slot/1+a="
     assert server.state.lineage_paths == [f"/api/v2/jobs/{JOB_ID}/inputs"]
@@ -145,3 +144,54 @@ async def test_lineage_refusals_keep_their_status_and_code(
         await _call(server, is_async, method, *args)
     assert caught.value.http_status == status
     assert caught.value.code == code
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+async def test_ids_from_a_parsed_response_are_accepted(server, is_async: bool) -> None:
+    server.state.lineage_body = LINEAGE
+    lineage = await _call(server, is_async, "get_asset_lineage", ASSET_ID)
+    source = lineage.inputs[0].groups[0].sources[0]
+    await _call(server, is_async, "get_asset_lineage", source.asset_id)
+    server.state.lineage_body = INPUTS
+    await _call(server, is_async, "get_job_inputs", lineage.job.id)
+    await _call(server, is_async, "get_job_inputs", source.job_id)
+    server.state.lineage_body = {"groups": [], "truncated": False}
+    await _call(server, is_async, "get_asset_lineage_sources", source.asset_id, "slot")
+    assert server.state.lineage_paths[1:] == [
+        f"/api/v2/assets/{ASSET_ID}/lineage",
+        f"/api/v2/jobs/{JOB_ID}/inputs",
+        f"/api/v2/jobs/{JOB_ID}/inputs",
+        f"/api/v2/assets/{ASSET_ID}/lineage/sources?slot_ref=slot",
+    ]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(
+    ("method", "extra", "path"),
+    [
+        ("get_asset_lineage", (), "/api/v2/assets/{}/lineage"),
+        ("get_asset_lineage_sources", ("slot",), "/api/v2/assets/{}/lineage/sources?slot_ref=slot"),
+        ("get_job_inputs", (), "/api/v2/jobs/{}/inputs"),
+    ],
+)
+async def test_ids_are_one_escaped_path_segment(
+    server, is_async: bool, method: str, extra: tuple[str, ...], path: str
+) -> None:
+    server.state.lineage_error = (404, "not_found")
+    with pytest.raises(ApiError):
+        await _call(server, is_async, method, "/api/v2/a?b", *extra)
+    assert server.state.lineage_paths == [path.format("%2Fapi%2Fv2%2Fa%3Fb")]
+    for bad in ("", "..", None):
+        with pytest.raises(ValueError, match="_id must be"):
+            await _call(server, is_async, method, bad, *extra)
+    assert len(server.state.lineage_paths) == 1
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("slot_ref", [None, ""])
+async def test_a_missing_slot_ref_is_refused_before_sending(
+    server, is_async: bool, slot_ref: str | None
+) -> None:
+    with pytest.raises(ValueError, match="slot_ref"):
+        await _call(server, is_async, "get_asset_lineage_sources", ASSET_ID, slot_ref)
+    assert server.state.lineage_paths == []

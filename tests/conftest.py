@@ -546,7 +546,7 @@ def _asset_json(asset_id: str, hash_: str, created_new: bool, size: int) -> dict
         "created_at": "2026-07-10T18:00:00Z",
         "url": "http://example.invalid/blob",
         "url_expires_at": "2026-07-10T19:00:00Z",
-        # Retention deadline for the asset itself — distinct from url_expires_at
+        # When the asset's content may stop being served — distinct from url_expires_at
         # above. Omitted (-> None) for a plain upload with no producing job.
         "expires_at": "2026-08-09T18:00:00Z",
     }

@@ -14,7 +14,8 @@ the fuller account of each version, including verification notes.
 
 - `comfy_low`: `get_asset_lineage`, `get_asset_lineage_sources` and `get_job_inputs`, sync and
   async, read where an asset or a job's inputs came from. Comfy Cloud only, and enabled per
-  workspace: a workspace without it gets a 404, and self-hosted servers and deployments answer 501.
+  workspace: a workspace without it gets a 404, and self-hosted servers and deployments answer 501
+  (404 on self-hosted versions released before these routes).
 - `comfy_low.models.JobWorkflowResponse` carries the optional fields Comfy Cloud now sends about the
   saved workflow a job ran from. Servers that leave them out are still accepted.
 

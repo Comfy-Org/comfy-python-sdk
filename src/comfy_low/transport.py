@@ -1184,15 +1184,24 @@ def _jobs_list_path(
     return f"/jobs?{query}" if query else "/jobs"
 
 
+def _lineage_path(collection: str, name: str, value: str | UUID, leaf: str) -> str:
+    # Only a UUID is stringified: str(None) would pass as a real segment.
+    segment = _path_segment(name, str(value) if isinstance(value, UUID) else value)
+    return f"/{collection}/{segment}/{leaf}"
+
+
 def _lineage_sources_path(
-    asset_id: str, slot_ref: str, *, cursor: str | None = None, limit: int | None = None
+    asset_id: str | UUID, slot_ref: str, *, cursor: str | None = None, limit: int | None = None
 ) -> str:
+    if not isinstance(slot_ref, str) or not slot_ref:
+        raise ValueError(f"slot_ref must be a non-empty string; got {_shape(slot_ref)}")
     params = [("slot_ref", slot_ref)]
     if cursor is not None:
         params.append(("cursor", cursor))
     if limit is not None:
         params.append(("limit", str(limit)))
-    return f"/assets/{asset_id}/lineage/sources?{urlencode(params)}"
+    path = _lineage_path("assets", "asset_id", asset_id, "lineage/sources")
+    return f"{path}?{urlencode(params)}"
 
 
 def _project_path(project_id: str, *rest: str) -> str:
@@ -1516,19 +1525,23 @@ class ComfyLow:
             self._p.parse_or_raise(resp, (200, 206))
         raise AssertionError("unreachable: parse_or_raise always raises for a non-ok status")
 
-    def get_asset_lineage(self, asset_id: str, *, timeout: Any = _UNSET) -> AssetLineageResponse:
+    def get_asset_lineage(
+        self, asset_id: str | UUID, *, timeout: Any = _UNSET
+    ) -> AssetLineageResponse:
         """GET /api/v2/assets/{id}/lineage — where an asset came from, one step back.
 
         Comfy Cloud only, and enabled per workspace: where it is not enabled the
-        answer is ``404 asset_not_found``, the same as for an unknown asset. Self-hosted servers
-        and deployments answer ``501 not_implemented``.
+        answer is ``404 asset_not_found``, the same as for an unknown asset.
+        Self-hosted servers and deployments answer ``501 not_implemented``, except
+        self-hosted versions released before this route, which answer ``404``.
         """
-        resp = self.raw_request("GET", f"/assets/{asset_id}/lineage", timeout=timeout)
+        path = _lineage_path("assets", "asset_id", asset_id, "lineage")
+        resp = self.raw_request("GET", path, timeout=timeout)
         return AssetLineageResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
 
     def get_asset_lineage_sources(
         self,
-        asset_id: str,
+        asset_id: str | UUID,
         slot_ref: str,
         *,
         cursor: str | None = None,
@@ -1651,14 +1664,14 @@ class ComfyLow:
         resp = self.raw_request("GET", path, timeout=timeout)
         return JobWorkflowResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
 
-    def get_job_inputs(self, job_id_or_url: str, *, timeout: Any = _UNSET) -> JobInputsResponse:
+    def get_job_inputs(self, job_id: str | UUID, *, timeout: Any = _UNSET) -> JobInputsResponse:
         """GET /api/v2/jobs/{id}/inputs — a job's recorded inputs and their origins.
 
         Comfy Cloud only, and enabled per workspace: where it is not enabled the
-        answer is ``404 job_not_found``, the same as for an unknown job. Self-hosted servers
-        and deployments answer ``501 not_implemented``.
+        answer is ``404 job_not_found``, the same as for an unknown job. Other
+        surfaces answer as on :meth:`get_asset_lineage`.
         """
-        path = job_id_or_url if _looks_like_path(job_id_or_url) else f"/jobs/{job_id_or_url}/inputs"
+        path = _lineage_path("jobs", "job_id", job_id, "inputs")
         resp = self.raw_request("GET", path, timeout=timeout)
         return JobInputsResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
 
@@ -2192,15 +2205,16 @@ class AsyncComfyLow:
         raise AssertionError("unreachable: parse_or_raise always raises for a non-ok status")
 
     async def get_asset_lineage(
-        self, asset_id: str, *, timeout: Any = _UNSET
+        self, asset_id: str | UUID, *, timeout: Any = _UNSET
     ) -> AssetLineageResponse:
         """Async :meth:`ComfyLow.get_asset_lineage`."""
-        resp = await self.raw_request("GET", f"/assets/{asset_id}/lineage", timeout=timeout)
+        path = _lineage_path("assets", "asset_id", asset_id, "lineage")
+        resp = await self.raw_request("GET", path, timeout=timeout)
         return AssetLineageResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
 
     async def get_asset_lineage_sources(
         self,
-        asset_id: str,
+        asset_id: str | UUID,
         slot_ref: str,
         *,
         cursor: str | None = None,
@@ -2295,10 +2309,10 @@ class AsyncComfyLow:
         return JobWorkflowResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
 
     async def get_job_inputs(
-        self, job_id_or_url: str, *, timeout: Any = _UNSET
+        self, job_id: str | UUID, *, timeout: Any = _UNSET
     ) -> JobInputsResponse:
         """Async :meth:`ComfyLow.get_job_inputs`."""
-        path = job_id_or_url if _looks_like_path(job_id_or_url) else f"/jobs/{job_id_or_url}/inputs"
+        path = _lineage_path("jobs", "job_id", job_id, "inputs")
         resp = await self.raw_request("GET", path, timeout=timeout)
         return JobInputsResponse.model_validate(self._p.parse_or_raise(resp, (200,)))
 
