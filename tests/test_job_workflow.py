@@ -26,7 +26,7 @@ def test_get_workflow_returns_api_format(server) -> None:
 
 
 def test_get_workflow_returns_save_format(server) -> None:
-    # "save" is the authoring workflow at the pinned version, un-mangled —
+    # "save" is the saved workflow at the version the job named, un-mangled —
     # a different shape than the executed "api" graph, so both must be
     # reachable, not collapsed into one.
     server.state.job_workflow_format = "save"

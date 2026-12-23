@@ -19,6 +19,12 @@ the fuller account of each version, including verification notes.
   the request again to retry the save, because that starts and charges a new generation; download
   the output from the original response while its links last. Before this, it arrived as a bare
   `RouterError`.
+- `comfy_low`: `get_asset_lineage`, `get_asset_lineage_sources` and `get_job_inputs`, sync and
+  async, read where an asset or a job's inputs came from. Comfy Cloud only, and enabled per
+  workspace: a workspace without it gets a 404, and self-hosted servers and deployments answer 501
+  (404 on self-hosted versions released before these routes).
+- `comfy_low.models.JobWorkflowResponse` carries the optional fields Comfy Cloud now sends about the
+  saved workflow a job ran from. Servers that leave them out are still accepted.
 
 ## [0.8.0] - 2026-12-18
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Annotated, Any
+from uuid import UUID
 
 from pydantic import AnyUrl, AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -56,11 +57,302 @@ class JobWorkflowResponse(BaseModel):
             description="Discriminates the `workflow` field's shape. `save`: the original authoring workflow JSON, at the version pinned to the job. `api`: the executed API-format prompt graph."
         ),
     ]
+    cloud_workflow_id: Annotated[
+        str | None,
+        Field(
+            description='Comfy Cloud only. The saved workflow the job ran from, as checked at submit. Null when lineage is not enabled for the workspace, when not captured, or when the caller cannot read that workflow; then `workflow_version_id`, `pin`, `forked_from_workflow_id` and `forked_from_version_id` are null too. `stored_graph` and `run_canvas` do not follow this rule. Comfy Cloud always sends all seven of these fields; other surfaces may send them as null or leave them out, so treat a missing field as null.'
+        ),
+    ] = None
+    workflow_version_id: Annotated[
+        str | None,
+        Field(description='The saved version the job ran from, as checked at submit.'),
+    ] = None
+    pin: Annotated[
+        str | None,
+        Field(
+            description='Whether the submitted canvas matched `workflow_version_id`: `verified`, `mismatch` or `none`. Open: clients tolerate unknown values.'
+        ),
+    ] = None
+    forked_from_workflow_id: Annotated[
+        str | None,
+        Field(
+            description="The workflow the job's workflow was copied from, if the caller can read it."
+        ),
+    ] = None
+    forked_from_version_id: Annotated[
+        str | None,
+        Field(
+            description="The version the job's workflow was copied from, if the caller can read it."
+        ),
+    ] = None
+    stored_graph: Annotated[
+        str | None,
+        Field(
+            description="Whether the stored executed graph is the one that ran: `intact` or `removed`. Follows the job's capture, not the caller's access to the saved workflow: the same value as the job's inputs read. Not yet computed on this route: always null for now. Open: clients tolerate unknown values."
+        ),
+    ] = None
+    run_canvas: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description='Set when the canvas was checked (`pin` is not null) and the response is `format: api`; null otherwise, and when no canvas was submitted. It is the editor canvas submitted with the job, what ran, not a saved version: `extra_data.extra_pnginfo.workflow` only, the one part of `extra_data` this route ever returns; the rest can carry credentials.'
+        ),
+    ] = None
+
+
+class LineageSource(BaseModel):
+    asset_id: UUID
+    job_id: Annotated[
+        UUID | None,
+        Field(description="The output's job; null unless the caller can read it."),
+    ]
+
+
+class LineageEdit(BaseModel):
+    """
+    Set when the file was made by editing another file; `sources` then match that file.
+    """
+
+    via: Annotated[
+        str,
+        Field(
+            description='`edited` or `stripped`. Open: clients tolerate unknown values.'
+        ),
+    ]
+    claimed: Annotated[
+        bool,
+        Field(
+            description="True for `edited`: the uploader's claim, which the server did not verify. False for `stripped`, the server's own record."
+        ),
+    ]
+
+
+class LineageGroup(BaseModel):
+    """
+    Copies of the same file with the same owner, sources and edit ("N copies of the same upload"). Carries no owner id.
+    """
+
+    count: int
+    asset_ids: list[UUID]
+    sources: Annotated[
+        list[LineageSource],
+        Field(description='Readable outputs these records may have been made from.'),
+    ]
+    sources_truncated: Annotated[
+        bool, Field(description='More readable sources matched than are listed.')
+    ]
+    edit: LineageEdit | None
+
+
+class LineageInput(BaseModel):
+    """
+    One input slot. When `state` is `unavailable`, `via`, `match`, `digest` and `asset_id` are null and `groups` is empty, so missing and restricted look the same.
+    """
+
+    node_id: str
+    slot: Annotated[str, Field(description='The input name on the node.')]
+    item_index: Annotated[
+        int, Field(description='Position within a list-valued input; 0 otherwise.')
+    ]
+    state: Annotated[
+        str,
+        Field(
+            description='`ok` (one readable record), `ambiguous` (several readable candidates), `deleted` (only deleted records the caller can read remain), `external` (a readable record imported from a URL) or `unavailable` (everything else). Open: clients tolerate unknown values and render an unknown `state` as `unavailable`.'
+        ),
+    ]
+    via: Annotated[
+        str | None,
+        Field(
+            description='How the job got the file: `upload` or `output_ref` today. Open: clients tolerate unknown values.'
+        ),
+    ]
+    match: Annotated[
+        str | None,
+        Field(
+            description='How the record was matched; `digest` for every input today. Open.'
+        ),
+    ]
+    digest: Annotated[
+        str | None, Field(description='`blake3:<hex>` of the bytes the job read.')
+    ]
+    asset_id: Annotated[
+        UUID | None,
+        Field(
+            description='The matched record, set only when the caller can read it (`state` `ok` or `external`); null otherwise.'
+        ),
+    ]
+    reason: Annotated[
+        str | None,
+        Field(
+            description='Set when the slot could not be checked against the graph: `not_recorded`, `graph_removed` or `too_many_inputs`. Open: clients tolerate unknown values.'
+        ),
+    ]
+    groups: Annotated[
+        list[LineageGroup],
+        Field(
+            description='The first 10 readable candidate records, newest first, one card per set of copies with the same owner, sources and edit. Hidden records are never listed or counted.'
+        ),
+    ]
+    truncated: Annotated[
+        bool,
+        Field(
+            description='True when `groups` is not every readable match. Page on with `GET /api/v2/assets/{id}/lineage/sources` and `slot_ref`.'
+        ),
+    ]
+    slot_ref: Annotated[
+        str | None,
+        Field(
+            description='Opaque token naming this slot for `/lineage/sources`. Null when there is nothing to page.'
+        ),
+    ]
+
+
+class LineageCapture(BaseModel):
+    """
+    The saved workflow the job ran from, as checked at submit. Null when the job has no capture. When the caller cannot read the linked saved workflow, or it was deleted, every field is null, `pin` included. A job linked to no saved workflow returns only `pin: none` set.
+    """
+
+    cloud_workflow_id: Annotated[str | None, Field(...)]
+    workflow_version_id: Annotated[str | None, Field(...)]
+    workflow_name: Annotated[
+        str | None,
+        Field(
+            description="The saved workflow's current name. Null exactly when `cloud_workflow_id` is."
+        ),
+    ]
+    version: Annotated[
+        int | None,
+        Field(
+            description='The number of `workflow_version_id` within its workflow (1, 2, ...). Null when `workflow_version_id` is null or that version is gone.'
+        ),
+    ]
+    pin: Annotated[
+        str | None,
+        Field(
+            description='Whether the submitted canvas matched `workflow_version_id`: `verified`, `mismatch` or `none`. Open: clients tolerate unknown values.'
+        ),
+    ]
+    forked_from_workflow_id: Annotated[
+        str | None, Field(description='The workflow this one was copied from.')
+    ]
+    forked_from_version_id: Annotated[
+        str | None, Field(description='The version this one was copied from.')
+    ]
+
+
+class JobInputsResponse(BaseModel):
+    """
+    A job's inputs as the caller sees them.
+    """
+
+    inputs_recorded: Annotated[
+        bool,
+        Field(
+            description='False when no input links were recorded: `inputs` then come from a best-effort scan of the stored graph, each with `reason: not_recorded`, and an empty list does not mean the job read nothing.'
+        ),
+    ]
+    inputs_complete: Annotated[
+        bool,
+        Field(
+            description='True when every file input the stored graph names has a recorded input link. False says the list may be partial, not that the read failed.'
+        ),
+    ]
+    stored_graph: Annotated[
+        str | None,
+        Field(
+            description="Whether the job's stored graph is the one that ran: `intact` or `removed`. Null when the job has no capture. Open: clients tolerate unknown values."
+        ),
+    ]
+    inputs: list[LineageInput]
+
+
+class Asset1(BaseModel):
+    id: UUID
+    hash: Annotated[
+        str | None, Field(description='`blake3:<hex>`; null when not yet computed.')
+    ]
+    edit: LineageEdit | None
+    sources: Annotated[
+        list[LineageSource] | None,
+        Field(
+            description='Readable outputs with the same content created at or before this file. Null when `hash` is null.'
+        ),
+    ]
+    sources_truncated: Annotated[
+        bool, Field(description='More readable sources matched than are listed.')
+    ]
+
+
+class RunBy(BaseModel):
+    """
+    Who submitted the job. Null once that account has asked to be deleted.
+    """
+
+    id: Annotated[str, Field(description='The user id.')]
+    name: Annotated[
+        str, Field(description="The user's display name; empty when none is on file.")
+    ]
+
+
+class Job1(BaseModel):
+    """
+    The producing job. Null when there is none or the caller cannot read it; the two look the same on purpose.
+    """
+
+    id: UUID
+    create_time: AwareDatetime
+    status: Annotated[
+        str,
+        Field(
+            description="The job's status, as `GET /api/v2/jobs/{id}` shows it. Open."
+        ),
+    ]
+    run_by: Annotated[
+        RunBy | None,
+        Field(
+            description='Who submitted the job. Null once that account has asked to be deleted.'
+        ),
+    ]
+
+
+class AssetLineageResponse(BaseModel):
+    """
+    An asset's lineage, one step back. With `job: null`, `capture` is null, `inputs` is empty, `inputs_recorded` and `inputs_complete` are false and `stored_graph` is null.
+    """
+
+    asset: Asset1
+    job: Annotated[
+        Job1 | None,
+        Field(
+            description='The producing job. Null when there is none or the caller cannot read it; the two look the same on purpose.'
+        ),
+    ]
+    capture: LineageCapture | None
+    inputs_recorded: Annotated[bool, Field(description='As on `JobInputsResponse`.')]
+    inputs_complete: Annotated[bool, Field(description='As on `JobInputsResponse`.')]
+    stored_graph: Annotated[str | None, Field(description='As on `JobInputsResponse`.')]
+    inputs: list[LineageInput]
+
+
+class AssetLineageSourcesResponse(BaseModel):
+    groups: list[LineageGroup]
+    truncated: Annotated[
+        bool,
+        Field(
+            description='The scan stopped at its cap of 1,000 readable candidates, so the list was cut.'
+        ),
+    ]
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description='Pass back as `cursor` for the next page. Absent on the last page.'
+        ),
+    ] = None
 
 
 class JobStatus(Enum):
     """
     Lifecycle: queued → running → succeeded | failed | expired;
+    a job sent to a deployment stays queued until a worker has it;
     a cancel request, or the deletion of the deployment the job is running
     on, moves running → canceling → canceled.
     Terminal states: succeeded, canceled, failed, expired.
@@ -322,7 +614,7 @@ class Asset(BaseModel):
     expires_at: Annotated[
         AwareDatetime | None,
         Field(
-            description="Retention deadline for the asset itself (distinct from `url_expires_at`, the signed URL's validity). Null or absent means the asset is non-expiring. On a dedup-hit create response the deadline may be later than now + the requested/default retention: re-referencing content extends its retention, never shortens it."
+            description="When the asset's content may stop being served (distinct from `url_expires_at`, the signed URL's validity). On Comfy Cloud the record stays past it; where a serverless deployment sweeps expired assets, the record is deleted with the content. Null or absent means the asset is non-expiring. On a dedup-hit create response the deadline may be later than now + the requested/default retention: re-referencing content extends its retention, never shortens it."
         ),
     ] = None
     job_id: Annotated[
@@ -364,7 +656,7 @@ class JobListItem(BaseModel):
 
 class Output(BaseModel):
     """
-    A committed job output. Outputs are assets: `id` is the asset UUID, retrievable via GET /api/v2/assets/{id} for as long as the job is retained. `hash` is lazily computed and may be null on the retrieval hot path.
+    A committed job output. Outputs are assets: `id` is the asset UUID, retrievable via GET /api/v2/assets/{id}; its content may stop being served at `expires_at`, and where a serverless deployment sweeps expired assets the record is deleted with it. `hash` is lazily computed and may be null on the retrieval hot path.
     """
 
     node_id: Annotated[
@@ -459,7 +751,7 @@ class JobError(BaseModel):
 
 class Job(BaseModel):
     """
-    One execution of a workflow. Durable from creation until `expires_at`; `outputs` populates incrementally during execution.
+    One execution of a workflow. The record is durable from creation; output content may stop being served at `expires_at`. `outputs` populates incrementally during execution.
     """
 
     id: Annotated[str, Field(examples=['7f3d2c1b-9a8e-4d6f-b012-3c4d5e6f7a8b'])]
@@ -470,10 +762,15 @@ class Job(BaseModel):
     expires_at: Annotated[
         AwareDatetime,
         Field(
-            description='Retention deadline — a platform property, not an API constant.'
+            description="When the job's output content may stop being served — a platform property, not an API constant. The job record stays past it."
         ),
     ]
-    queue_position: Annotated[int | None, Field(...)]
+    queue_position: Annotated[
+        int | None,
+        Field(
+            description="On a deployment, the job's place among the jobs waiting for one of its workers, oldest first; 1 is next. Null once a worker has the job, and where the serving surface does not report it."
+        ),
+    ]
     progress: Annotated[
         Progress | None,
         Field(
