@@ -43,6 +43,7 @@ from comfy_sdk.retry import NO_RETRY
 from comfy_sdk.router_exceptions import (
     ContentPolicyViolation,
     NotEnabled,
+    PersistOutputsSaveFailed,
     RouterError,
     error_from_completion,
 )
@@ -611,6 +612,21 @@ def test_a_completed_status_carrying_an_error_type_raises_the_typed_error(
     assert excinfo.value.request_id == server.state.queue_request_id
     # The result was never collected: the failure was already known.
     assert server.state.queue_result_count == 0
+
+
+def test_a_failed_output_save_read_by_lookup_raises_its_own_class(server, fast_poll) -> None:
+    """The one bucket the contract reports only on a lookup, never on the run."""
+    server.state.queue_polls_to_complete = 0
+    server.state.queue_error_type = "persist_outputs_save_failed"
+
+    with _client() as client:
+        handle = client.models.handle(MODEL, server.state.queue_request_id)
+        with pytest.raises(PersistOutputsSaveFailed) as excinfo:
+            handle.get()
+
+    # No failing status, so no retry policy resends (and re-charges) the run.
+    assert excinfo.value.http_status is None
+    assert server.state.queue_submit_count == 0
 
 
 def test_an_error_type_on_the_result_body_alone_still_raises(server, fast_poll) -> None:
