@@ -1,8 +1,8 @@
 """Output handles — typed, range-aware download over an asset id.
 
 An output is an asset: the bytes are retrievable via ``getAssetContent`` (which
-serves directly or ``302``-redirects to a signed URL) for as long as the job is
-retained. ``to_file`` streams to disk in chunks; ``to_bytes`` buffers;
+serves directly or ``302``-redirects to a signed URL); the server may stop serving
+them at the job's ``expires_at``. ``to_file`` streams to disk in chunks; ``to_bytes`` buffers;
 ``get_download_url`` resolves a fetchable URL without transferring any bytes.
 """
 
