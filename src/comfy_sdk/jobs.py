@@ -62,9 +62,10 @@ class JobWorkflow:
 
     * ``"api"`` — the executed graph. API-format, so frontend-only constructs
       (Note nodes, Get/Set) are already resolved away.
-    * ``"save"`` — the authoring workflow at the version the job ran,
-      un-mangled. Only occurs for a job that pins a workflow version; a job
-      submitted through this SDK today always gets ``"api"``.
+    * ``"save"`` — the saved workflow at the version the job named,
+      un-mangled. Only occurs when Comfy Cloud checked that the canvas
+      submitted with the job matched that version; a job submitted through
+      this SDK today always gets ``"api"``.
     """
 
     graph: dict[str, Any]
@@ -256,9 +257,10 @@ class Job:
 
     @property
     def expires_at(self) -> datetime:
-        """When the server stops keeping the job and its outputs.
+        """When the job's output content may stop being served.
 
-        A platform retention deadline, not an API constant, so read it per job.
+        The job itself, its workflow and its logs stay readable past it. A
+        platform deadline, not an API constant, so read it per job.
         """
         return self._model.expires_at
 
@@ -497,7 +499,7 @@ class AsyncJob:
 
     @property
     def expires_at(self) -> datetime:
-        """:attr:`Job.expires_at` — when the server stops keeping the job."""
+        """:attr:`Job.expires_at` — when its output content may stop being served."""
         return self._model.expires_at
 
     @property

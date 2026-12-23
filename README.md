@@ -260,8 +260,8 @@ uploaded asset when it runs the workflow.
 
 Once committed, an asset also carries `job_id` — the id of the job that
 produced it, or `None` for an asset with no producing job (e.g. a plain
-upload) — and `expires_at`, its retention deadline, or `None` if it doesn't
-expire.
+upload) — and `expires_at`, when its content may stop being served, or `None` if
+it doesn't expire.
 
 An uploaded asset can also hand out a directly-fetchable URL for its bytes —
 `asset.get_download_url()`, the same `DownloadUrl` an output returns (it
@@ -353,14 +353,37 @@ job = client.jobs.get(job_id)
 wf = job.get_workflow()
 match wf.format:
     case "api":   ...   # the executed graph; frontend-only nodes already resolved away
-    case "save":  ...   # the authoring workflow at the pinned version, canvas layout intact
+    case "save":  ...   # the saved workflow version the job named, canvas layout intact
 ```
 
 `format` discriminates the shape of `wf.graph`, so branch on it rather than
-assume one. It depends on how the job was submitted, not on anything a caller
-controls — jobs submitted through this SDK always get `"api"` today, since v2
-submission has no version-pinning fields yet. (`AsyncJob.get_workflow()`
-mirrors this with `await`.)
+assume one. `"save"` comes back only when Comfy Cloud checked that the canvas
+submitted with the job matched the saved version it named; every other job gets
+`"api"`, including every job submitted through this SDK today, since v2
+submission has no fields to name a version. (`AsyncJob.get_workflow()` mirrors
+this with `await`.)
+
+## Tracing where a file came from
+
+Three reads on the low-level transport (`ComfyLow`, and `AsyncComfyLow` with
+`await`) say which job made an asset and which files that job read:
+
+```python
+from comfy_low import ComfyLow
+
+with ComfyLow("https://cloud.comfy.org", api_key="...") as low:
+    lineage = low.get_asset_lineage(asset_id)   # the asset, its job and that job's inputs
+    inputs = low.get_job_inputs(job_id)         # the same inputs, looked up by job
+    for item in lineage.inputs:
+        if item.truncated and item.slot_ref:    # more candidates than `item.groups` lists
+            page = low.get_asset_lineage_sources(asset_id, item.slot_ref, limit=50)
+            # pass cursor=page.next_cursor for the next page, until it is None
+```
+
+Lineage is a Comfy Cloud feature enabled per workspace. Where it is not enabled,
+these raise a `comfy_low.ApiError` with `http_status` 404, the same as for an
+unknown asset or job. Self-hosted servers and deployments answer 501
+(`code` `"not_implemented"`).
 
 ## Labelling jobs with metadata
 
