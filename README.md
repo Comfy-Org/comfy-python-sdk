@@ -842,10 +842,14 @@ else:
 ```
 
 That is `POST https://api.comfy.org/v2/models/bfl/flux-2-pro/estimate`: the
-same native body `models.run` would send, priced exactly as `run` would
-dispatch it — translated for `model_provider` the same way, when given —
-**without running or charging anything**. The model id is validated exactly as
-`models.run` validates it, before any request, and a body that fails the
+same native body `models.run` would send, priced **without running or charging
+anything**. The quote covers one provider, named in `quote.provider`: the
+`model_provider` you pass, with the body translated for it as `run` would, or
+the model's own provider when you omit it. A `run` that omits `model_provider`
+may be served by another provider Router selects or falls back to, at that
+provider's rate, so pass the same `model_provider` to both, and
+`fallback_provider=False` to `run`, when the two must match. The model id is
+validated exactly as `models.run` validates it, before any request, and a body that fails the
 model's own input schema raises the same typed validation failure `run` would
 raise for it.
 
@@ -868,7 +872,8 @@ tell the two apart, exactly as `models.submit` documents for the same bucket.
 The route reserves no `Idempotency-Key` — nothing is dispatched or charged, so
 there is nothing for one to protect — and a failed attempt is retried like
 `models.schema` / `models.list` rather than like `models.run`: retrying an
-estimate is always safe. `await client.models.estimate(...)` is the async form.
+estimate is always safe, and it never retries past the policy's `max_elapsed`.
+`await client.models.estimate(...)` is the async form.
 
 ### Image to image — upload an asset first
 

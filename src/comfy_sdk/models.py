@@ -49,7 +49,7 @@ import json
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, cast, overload
 
@@ -577,7 +577,19 @@ def _run_result(
     )
 
 
-def _estimate_result(body: Any) -> CostEstimate:
+def _estimate_policy(policy: RetryPolicy) -> RetryPolicy:
+    """``policy`` with the collect budget capped at the ordinary one.
+
+    ``collect_max_elapsed`` (twenty minutes by default) exists so a same-key
+    resend can collect a generation that is still running. An estimate sends no
+    key and starts no generation, so a paced ``504 deadline_exceeded`` or
+    ``409 concurrency_limit_exceeded`` here is one more transient failure and
+    must not hold a pricing call past ``max_elapsed``.
+    """
+    return replace(policy, collect_max_elapsed=min(policy.collect_max_elapsed, policy.max_elapsed))
+
+
+def _estimate_result(body: Any, headers: Mapping[str, str]) -> CostEstimate:
     """The quote a cost-estimate ``200`` carries, or :class:`ComfyError`.
 
     Unlike :func:`comfy_sdk.model_requests._estimate_of` on a queued submit —
@@ -592,6 +604,8 @@ def _estimate_result(body: Any) -> CostEstimate:
             "the estimate route answered 200 with a body that is not a readable "
             "RouterCostEstimate, so no quote could be read from it",
             code="invalid_response",
+            http_status=200,
+            request_id=clean_request_id(headers.get("X-Comfy-Request-Id")),
         )
     return quote
 
@@ -1030,7 +1044,11 @@ class Models(_ModelsBase):
         so a body that fails that schema raises the same typed validation
         failure here as on :meth:`run`. ``model_provider`` prices the body as
         Router would dispatch it on that leg, translated the same way a run
-        with the same argument would be.
+        with the same argument would be. Omitted, the quote is always for the
+        model's **own** provider, while :meth:`run` may be served by another
+        provider Router selects or falls back to, at that provider's rate:
+        :attr:`~comfy_sdk.model_requests.CostEstimate.provider` names the leg
+        that was priced.
 
         Because nothing runs, this sends no ``Idempotency-Key`` — the route
         reserves none, so there is no resend-safety question an
@@ -1038,7 +1056,9 @@ class Models(_ModelsBase):
         retried under the client's policy as a safe read is (:meth:`schema`,
         :meth:`list`), not as :meth:`run` is: a ``503`` or a read timeout here
         is retried at the policy's ordinary pace whenever it retries at all,
-        rather than needing ``retry_possibly_in_flight`` opted in.
+        rather than needing ``retry_possibly_in_flight`` opted in. No failure
+        is retried past ``max_elapsed``: there is no running generation to
+        collect, so the longer ``collect_max_elapsed`` never applies.
 
         Returns a :class:`~comfy_sdk.model_requests.CostEstimate` — the same
         type :attr:`~comfy_sdk.model_requests.RequestHandle.estimate` exposes
@@ -1072,13 +1092,13 @@ class Models(_ModelsBase):
         """
         low = cast(ComfyLow, self._low)
         payload = deepcopy(dict(arguments))
-        body, _ = _call(
-            self._retry,
+        body, headers = _call(
+            _estimate_policy(self._retry),
             lambda: low.post_model_estimate(
                 model, payload, model_provider=model_provider, timeout=timeout
             ),
         )
-        return _estimate_result(body)
+        return _estimate_result(body, headers)
 
     def submit(
         self,
@@ -1540,13 +1560,13 @@ class AsyncModels(_ModelsBase):
         """Awaitable :meth:`Models.estimate` — same arguments, same result."""
         low = cast(AsyncComfyLow, self._low)
         payload = deepcopy(dict(arguments))
-        body, _ = await _acall(
-            self._retry,
+        body, headers = await _acall(
+            _estimate_policy(self._retry),
             lambda: low.post_model_estimate(
                 model, payload, model_provider=model_provider, timeout=timeout
             ),
         )
-        return _estimate_result(body)
+        return _estimate_result(body, headers)
 
     async def submit(
         self,

@@ -31,7 +31,7 @@ from comfy_sdk import AsyncComfy, Comfy
 from comfy_sdk.exceptions import ComfyError, Unauthorized
 from comfy_sdk.model_requests import CostEstimate, RouterWarning
 from comfy_sdk.models import AsyncModels, Models
-from comfy_sdk.retry import NO_RETRY
+from comfy_sdk.retry import NO_RETRY, RetryPolicy
 from comfy_sdk.router_exceptions import (
     InvalidInput,
     ModelNotFound,
@@ -233,6 +233,24 @@ def test_warnings_on_this_route_are_always_populated_when_present(server) -> Non
     assert quote.warnings == (RouterWarning(**note),)
 
 
+def test_warning_text_is_made_safe_to_print_and_bounded(server) -> None:
+    note = {
+        "code": "setting_conflict",
+        "field": "body.duration",
+        "message": "\x1b[31mignored\n" + "x" * 5000,
+    }
+    blank = {**note, "message": "\x00"}
+    server.state.estimate_result = {**EXACT_ESTIMATE, "warnings": [note, blank]}
+    with _client() as client:
+        quote = client.models.estimate(MODEL, ARGS)
+
+    (warning,) = quote.warnings
+    assert warning.message.startswith("[31mignored xxx")
+    assert warning.message.isprintable()
+    assert len(warning.message) == 1024
+    assert quote.raw["warnings"] == [note, blank]
+
+
 def test_no_warnings_on_the_response_is_an_empty_tuple(server) -> None:
     with _client() as client:
         quote = client.models.estimate(MODEL, ARGS)
@@ -267,6 +285,20 @@ def test_a_malformed_200_fails_rather_than_reading_as_a_free_quote(server, malfo
         with pytest.raises(ComfyError) as excinfo:
             client.models.estimate(MODEL, ARGS)
     assert excinfo.value.code == "invalid_response"
+
+
+async def test_an_unreadable_quote_keeps_the_request_id(server) -> None:
+    server.state.estimate_result = {}
+    with _client() as client:
+        with pytest.raises(ComfyError) as sync_error:
+            client.models.estimate(MODEL, ARGS)
+    async with AsyncComfy(api_key="k") as aclient:
+        with pytest.raises(ComfyError) as async_error:
+            await aclient.models.estimate(MODEL, ARGS)
+    for error in (sync_error.value, async_error.value):
+        assert error.code == "invalid_response"
+        assert error.http_status == 200
+        assert error.request_id == "req_estimate_01"
 
 
 # --- the typed Router errors -------------------------------------------------
@@ -358,4 +390,51 @@ async def test_the_async_client_retries_the_same_way(server, monkeypatch) -> Non
     async with AsyncComfy() as client:
         quote = await client.models.estimate(MODEL, ARGS)
     assert quote.is_exact
+    assert server.state.estimate_count == 2
+
+
+@pytest.mark.parametrize(
+    "answer", [(504, "deadline_exceeded"), (409, "concurrency_limit_exceeded")]
+)
+async def test_the_collect_budget_never_applies_to_an_estimate(
+    server, monkeypatch, answer: tuple[int, str]
+) -> None:
+    # Both answers carry `Retry-After`, so on a run they are resent under
+    # `collect_max_elapsed`. An estimate has no generation to collect: once
+    # the ordinary budget is spent it stops, however large the collect budget
+    # is. The budget is tiny rather than zero, which would disable retries.
+    async def _no_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr("comfy_sdk.model_catalog.time.sleep", lambda _s: None)
+    monkeypatch.setattr("comfy_sdk.model_catalog.asyncio.sleep", _no_sleep)
+    server.state.estimate_transient_error = answer
+    policy = RetryPolicy(max_elapsed=1e-6, collect_max_elapsed=1200.0)
+
+    server.state.estimate_fail_times = 1
+    with _client(retry=policy) as client:
+        with pytest.raises(ComfyError) as sync_error:
+            client.models.estimate(MODEL, ARGS)
+    assert sync_error.value.http_status == answer[0]
+    assert server.state.estimate_count == 1
+
+    server.state.estimate_fail_times = 1
+    async with AsyncComfy(api_key="k", retry=policy) as aclient:
+        with pytest.raises(ComfyError) as async_error:
+            await aclient.models.estimate(MODEL, ARGS)
+    assert async_error.value.http_status == answer[0]
+    assert server.state.estimate_count == 2
+
+
+@pytest.mark.parametrize(
+    "answer", [(504, "deadline_exceeded"), (409, "concurrency_limit_exceeded")]
+)
+def test_those_answers_are_still_retried_within_the_ordinary_budget(
+    server, monkeypatch, answer: tuple[int, str]
+) -> None:
+    monkeypatch.setattr("comfy_sdk.model_catalog.time.sleep", lambda _s: None)
+    server.state.estimate_transient_error = answer
+    server.state.estimate_fail_times = 1
+    with _client() as client:
+        assert client.models.estimate(MODEL, ARGS).is_exact
     assert server.state.estimate_count == 2

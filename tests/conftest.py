@@ -342,6 +342,8 @@ class ServerState:
             "pricing_as_of": "2026-01-01T00:00:00Z",
         }
     )
+    # The `X-Comfy-Request-Id` stamped on a 200.
+    estimate_request_id: str = "req_estimate_01"
     # Status code for a successful estimate.
     estimate_status: int = 200
     # (status, code) answered instead of a quote — permanent, in Router's own
@@ -1364,7 +1366,11 @@ def _make_handler(state: ServerState):
                 message = state.estimate_error_message or f"estimate error {code}"
                 self._router_err(status, code, message)
                 return
-            self._json(state.estimate_status, state.estimate_result)
+            self._json(
+                state.estimate_status,
+                state.estimate_result,
+                headers={"X-Comfy-Request-Id": state.estimate_request_id},
+            )
 
         def _post_model_run(self, provider: str, model: str) -> None:
             state.model_run_count += 1

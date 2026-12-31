@@ -49,7 +49,7 @@ from typing import Any, Generic, TypeVar
 
 import httpx
 
-from comfy_low.errors import ApiError
+from comfy_low.errors import ApiError, clean_body_excerpt
 from comfy_low.transport import AsyncComfyLow, BinaryResult, ComfyLow, parse_request_id
 
 from . import _core
@@ -155,12 +155,20 @@ _QUOTED_SOURCES = ("exact", "estimated", "free")
 #: can always hand :attr:`CostEstimate.amount` to ``Decimal``.
 _DECIMAL_AMOUNT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
+#: Longest string kept on a :class:`RouterWarning`. Generous beside the error
+#: excerpt's own limit, because the message is an explanation meant to be shown
+#: whole, yet still bounded so one note cannot flood a log line.
+_WARNING_TEXT_LIMIT = 1024
+
 
 @dataclass(frozen=True)
 class RouterWarning:
     """A non-blocking note about how the inputs of an accepted request combine.
 
     Plain data, not a Python :class:`Warning`: nothing is raised or emitted.
+    Each string is the server's, made safe to print: unprintable characters
+    become spaces, whitespace collapses, and the length is bounded.
+    :attr:`CostEstimate.raw` keeps the text as it was sent.
     """
 
     #: A stable reason code such as ``setting_conflict``, and an open string:
@@ -403,9 +411,10 @@ def _request_id_of(payload: Any) -> str:
 def _warnings_of(value: Any) -> tuple[RouterWarning, ...]:
     """The readable entries of a ``warnings`` array; never raises.
 
-    An entry missing one of its three required strings is dropped on its own:
-    the notes are advisory, so a malformed one must not cost the caller the
-    quote it arrived with.
+    An entry missing one of its three required strings, or naming a blank one,
+    is dropped on its own: the notes are advisory, so a malformed one must not
+    cost the caller the quote it arrived with. The strings are server-controlled
+    text meant for display, so they are cleaned as error messages are.
     """
     if not isinstance(value, list):
         return ()
@@ -413,8 +422,11 @@ def _warnings_of(value: Any) -> tuple[RouterWarning, ...]:
     for entry in value:
         if not isinstance(entry, Mapping):
             continue
-        code, where, message = entry.get("code"), entry.get("field"), entry.get("message")
-        if isinstance(code, str) and isinstance(where, str) and isinstance(message, str):
+        code, where, message = (
+            clean_body_excerpt(entry.get(name), limit=_WARNING_TEXT_LIMIT)
+            for name in ("code", "field", "message")
+        )
+        if code is not None and where is not None and message is not None:
             found.append(RouterWarning(code=code, field=where, message=message))
     return tuple(found)
 

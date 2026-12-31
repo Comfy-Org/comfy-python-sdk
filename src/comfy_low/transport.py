@@ -1842,8 +1842,10 @@ class ComfyLow:
     ) -> tuple[dict[str, Any], httpx.Headers]:
         """POST ``{router_base_url}/v2/models/{provider}/{model}/estimate`` — a pre-flight quote.
 
-        Prices ``arguments`` as :meth:`post_model_run` would dispatch it,
-        without running anything: nothing is charged, and the body is
+        Prices ``arguments`` on the ``model_provider`` leg, or on the model's
+        own provider when that is omitted -- a run that omits it may be served
+        by another provider, at that provider's rate. Nothing runs and nothing
+        is charged, and the body is
         validated against the model's own input schema first, so a body that
         fails it answers the same ``422`` here as on the run.
 

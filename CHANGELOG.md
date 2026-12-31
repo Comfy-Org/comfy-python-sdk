@@ -24,15 +24,18 @@ the fuller account of each version, including verification notes.
 - `CostEstimate.warnings`, a tuple of the new `RouterWarning` (`code`, `field`, `message`), for the
   field the synced Router spec adds to the cost estimate. Router sets it only on the standalone
   estimate route (`Models.estimate`); a queued submit returns its warnings beside the `estimate`
-  object rather than inside it, so `handle.estimate.warnings` is always empty there.
+  object rather than inside it, which the SDK does not expose yet, so an empty
+  `handle.estimate.warnings` does not mean the submit had none.
 - `Models.estimate` / `AsyncModels.estimate` — `client.models.estimate(model, arguments)` prices a
   model call before running it: `POST /v2/models/{provider}/{model}/estimate`, the same native body
-  `run` would send, priced exactly as `run` would dispatch it, without running or charging anything.
+  `run` would send, without running or charging anything. It prices the `model_provider` you name,
+  or the model's own provider when omitted; a `run` that omits it may be served by another provider
+  at that provider's rate, and `CostEstimate.provider` says which one was priced.
   Returns the same `CostEstimate` that `RequestHandle.estimate` exposes on a queued submit, including
   this route's own `warnings`. It is a list-price estimate, not the final charge, and not a price
   lock; an absent `amount` never means free. Validates the model id the same way `run` does, and
   retries like a discovery read (`schema`/`list`) rather than like `run`, since the route takes no
-  `Idempotency-Key` and retrying it is always safe.
+  `Idempotency-Key` and retrying it is always safe, and never past the policy's `max_elapsed`.
 
 ## [0.9.0] - 2026-12-22
 
