@@ -380,6 +380,8 @@ class ServerState:
     # `error_type` carried by the COMPLETED status — how the server reports a
     # failed or cancelled request. `None` is the ordinary success path.
     queue_error_type: str | None = None
+    # Extra fields on a completed status body (an output save's outcome, say).
+    queue_status_extra: dict[str, Any] = field(default_factory=dict)
     queue_error_detail: str | None = "the model refused the request"
     # `error_type` carried by the *result* body only, with the status reporting
     # a clean completion — the other half of "a 200 is not a success".
@@ -1142,6 +1144,7 @@ def _make_handler(state: ServerState):
                 self._json(200, body, headers=headers)
                 return
             body["status"] = "COMPLETED"
+            body.update(state.queue_status_extra)
             if state.queue_error_type:
                 body["error_type"] = state.queue_error_type
                 if state.queue_error_detail is not None:
