@@ -309,9 +309,8 @@ def test_run_path_matches_vendored_spec() -> None:
 def test_estimate_path_matches_vendored_spec() -> None:
     """The bound cost-estimate path is the spec's, read out of it the same way.
 
-    Unlike the queue routes, ``estimateRouterModelCost`` IS already in the
-    vendored contract, so there is no excuse for ``_MODEL_ESTIMATE_PATH_TEMPLATE``
-    to drift from it the way the queue routes are still allowed to.
+    A sync that moves ``estimateRouterModelCost`` fails here until
+    ``_MODEL_ESTIMATE_PATH_TEMPLATE`` follows it.
     """
     doc = yaml.safe_load(ROUTER_SPEC.read_text(encoding="utf-8"))
     declared = [

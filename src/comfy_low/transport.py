@@ -158,10 +158,8 @@ _MODEL_SCHEMA_PATH_TEMPLATE = _MODEL_RUN_PATH_TEMPLATE + "/openapi.json"
 
 #: Route for a model's pre-flight cost estimate (``operationId:
 #: estimateRouterModelCost``), verbatim from ``spec/router-openapi.yaml``.
-#: Unlike the queued-form routes above, this one IS already in the vendored
-#: contract — not merely authored and held — so it is pinned against it by
-#: ``tests/test_router_spec_contract.py`` exactly as
-#: :data:`_MODEL_RUN_PATH_TEMPLATE` is.
+#: Pinned against the vendored file by ``tests/test_router_spec_contract.py``
+#: exactly as :data:`_MODEL_RUN_PATH_TEMPLATE` is.
 _MODEL_ESTIMATE_PATH_TEMPLATE = _MODEL_RUN_PATH_TEMPLATE + "/estimate"
 
 #: Default timeout for a discovery read. Both routes answer from a catalog the

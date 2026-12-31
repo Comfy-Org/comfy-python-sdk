@@ -174,10 +174,12 @@ class RouterWarning:
 
 @dataclass(frozen=True)
 class CostEstimate:
-    """Router's pre-flight cost quote for one queued request.
+    """Router's pre-flight cost quote for one model call.
 
-    Read from the ``estimate`` object on the queued submit's ``201`` body and
-    exposed as :attr:`RequestHandle.estimate`. It is priced before dispatch, in
+    Returned by :meth:`comfy_sdk.models.Models.estimate`, which prices a call
+    without running it, and exposed as :attr:`RequestHandle.estimate` on a
+    queued submit, where it is read from the ``estimate`` object on the
+    ``201`` body. It is priced before dispatch, in
     US dollars, at Comfy's standard **list price** -- or, for a model billed
     the cost its vendor reports, estimated from the vendor's published price
     list. It does not reflect negotiated or customer-specific rates, and it is
@@ -240,15 +242,16 @@ class CostEstimate:
     #: ``unknown``: ``not_quotable``, ``unpriced_model``, ``byok`` or
     #: ``pricing_unavailable``, and an open string like :attr:`source`.
     reason: str | None = None
-    #: The decoded ``estimate`` object, unmodified — the escape hatch for a
+    #: The decoded quote object, unmodified — the escape hatch for a
     #: field this dataclass does not model yet. Left out of the hash, so a
     #: quote stays hashable like the frozen value it is.
     raw: Mapping[str, Any] = field(default_factory=dict, hash=False)
-    #: Non-blocking notes about the request's inputs, from the ``estimate``
-    #: object itself. Router sets them there only on its standalone estimate
-    #: route; a queued submit returns its warnings beside the ``estimate``, not
-    #: in it, so on :attr:`RequestHandle.estimate` this is expected to be empty
-    #: and does **not** mean the submit had no warnings.
+    #: Non-blocking notes about the request's inputs, from the quote object
+    #: itself. Router sets them there only on its standalone estimate route
+    #: (:meth:`comfy_sdk.models.Models.estimate`); a queued submit returns its
+    #: warnings beside the ``estimate``, not in it, so on
+    #: :attr:`RequestHandle.estimate` this is expected to be empty and does
+    #: **not** mean the submit had no warnings.
     warnings: tuple[RouterWarning, ...] = ()
 
     @property
