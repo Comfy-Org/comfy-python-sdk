@@ -38,7 +38,13 @@ from comfy_low.transport import (
 )
 from comfy_sdk import AsyncComfy, BinaryResult, Comfy, QueueUpdate
 from comfy_sdk.exceptions import ComfyError
-from comfy_sdk.model_requests import COMPLETED, AsyncRequestHandle, CostEstimate, RequestHandle
+from comfy_sdk.model_requests import (
+    COMPLETED,
+    AsyncRequestHandle,
+    CostEstimate,
+    RequestHandle,
+    RouterWarning,
+)
 from comfy_sdk.retry import NO_RETRY
 from comfy_sdk.router_exceptions import (
     ContentPolicyViolation,
@@ -271,6 +277,33 @@ def test_a_malformed_estimate_is_no_quote_and_never_fails_the_submit(
         handle = client.models.submit(MODEL, ARGS)
     assert handle.request_id == server.state.queue_request_id
     assert handle.estimate is None
+
+
+@pytest.mark.parametrize("source", ["exact", "something_new"])
+def test_estimate_warnings_are_read_and_malformed_ones_dropped(
+    server, fast_poll, source: str
+) -> None:
+    note = {"code": "setting_conflict", "field": "body.duration", "message": "ignored"}
+    server.state.queue_submit_estimate = {
+        **EXACT_ESTIMATE,
+        "source": source,
+        "warnings": [note, "nope", {"code": "x"}, {**note, "message": 5}],
+    }
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.warnings == (RouterWarning(**note),)
+    hash(estimate)
+
+
+@pytest.mark.parametrize("extra", [{}, {"warnings": None}, {"warnings": "nope"}])
+def test_an_estimate_without_readable_warnings_has_none(server, fast_poll, extra: Any) -> None:
+    server.state.queue_submit_estimate = {**EXACT_ESTIMATE, **extra}
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.amount == "0.04"
+    assert estimate.warnings == ()
 
 
 def test_an_estimated_range_may_be_a_single_point(server, fast_poll) -> None:
@@ -615,7 +648,7 @@ def test_a_completed_status_carrying_an_error_type_raises_the_typed_error(
 
 
 def test_a_failed_output_save_read_by_lookup_raises_its_own_class(server, fast_poll) -> None:
-    """The one bucket the contract reports only on a lookup, never on the run."""
+    """Should the bucket ever arrive as an `error_type`, it is still typed."""
     server.state.queue_polls_to_complete = 0
     server.state.queue_error_type = "persist_outputs_save_failed"
 
@@ -627,6 +660,23 @@ def test_a_failed_output_save_read_by_lookup_raises_its_own_class(server, fast_p
     # No failing status, so no retry policy resends (and re-charges) the run.
     assert excinfo.value.http_status is None
     assert server.state.queue_submit_count == 0
+
+
+def test_a_failed_output_save_beside_a_successful_run_does_not_raise(server, fast_poll) -> None:
+    """The shape the contract declares: the save failed, the run did not."""
+    server.state.queue_polls_to_complete = 0
+    server.state.queue_status_extra = {
+        "asset_save_status": "failed",
+        "asset_save_error_type": "persist_outputs_save_failed",
+        "failure_stage": "save",
+    }
+
+    with _client() as client:
+        update = client.models.handle(MODEL, server.state.queue_request_id).status()
+
+    assert update.is_completed
+    assert update.error_type is None
+    assert update.raw["asset_save_error_type"] == "persist_outputs_save_failed"
 
 
 def test_an_error_type_on_the_result_body_alone_still_raises(server, fast_poll) -> None:

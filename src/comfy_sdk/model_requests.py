@@ -157,6 +157,22 @@ _DECIMAL_AMOUNT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
 
 @dataclass(frozen=True)
+class RouterWarning:
+    """A non-blocking note about how the inputs of an accepted request combine.
+
+    Plain data, not a Python :class:`Warning`: nothing is raised or emitted.
+    """
+
+    #: A stable reason code such as ``setting_conflict``, and an open string:
+    #: treat one you do not recognise as a generic warning.
+    code: str
+    #: The request field the note is about, as a path such as ``body.duration``.
+    field: str
+    #: A human-readable explanation. Do not parse it.
+    message: str
+
+
+@dataclass(frozen=True)
 class CostEstimate:
     """Router's pre-flight cost quote for one queued request.
 
@@ -228,6 +244,12 @@ class CostEstimate:
     #: field this dataclass does not model yet. Left out of the hash, so a
     #: quote stays hashable like the frozen value it is.
     raw: Mapping[str, Any] = field(default_factory=dict, hash=False)
+    #: Non-blocking notes about the request's inputs, from the ``estimate``
+    #: object itself. Router sets them there only on its standalone estimate
+    #: route; a queued submit returns its warnings beside the ``estimate``, not
+    #: in it, so on :attr:`RequestHandle.estimate` this is expected to be empty
+    #: and does **not** mean the submit had no warnings.
+    warnings: tuple[RouterWarning, ...] = ()
 
     @property
     def is_exact(self) -> bool:
@@ -375,6 +397,25 @@ def _request_id_of(payload: Any) -> str:
         ) from exc
 
 
+def _warnings_of(value: Any) -> tuple[RouterWarning, ...]:
+    """The readable entries of a ``warnings`` array; never raises.
+
+    An entry missing one of its three required strings is dropped on its own:
+    the notes are advisory, so a malformed one must not cost the caller the
+    quote it arrived with.
+    """
+    if not isinstance(value, list):
+        return ()
+    found: list[RouterWarning] = []
+    for entry in value:
+        if not isinstance(entry, Mapping):
+            continue
+        code, where, message = entry.get("code"), entry.get("field"), entry.get("message")
+        if isinstance(code, str) and isinstance(where, str) and isinstance(message, str):
+            found.append(RouterWarning(code=code, field=where, message=message))
+    return tuple(found)
+
+
 def _estimate_of(payload: Any) -> CostEstimate | None:
     """The cost quote a submit response carries, or ``None``.
 
@@ -432,6 +473,7 @@ def _estimate_of(payload: Any) -> CostEstimate | None:
         model=model,
         pricing_as_of=pricing_as_of,
         raw=dict(estimate),
+        warnings=_warnings_of(estimate.get("warnings")),
     )
     if source not in _QUOTED_SOURCES:
         # Read as `unknown`, which carries no figure whatever else arrived.
@@ -1092,4 +1134,5 @@ __all__ = [
     "DetachedRequest",
     "QueueUpdate",
     "RequestHandle",
+    "RouterWarning",
 ]
