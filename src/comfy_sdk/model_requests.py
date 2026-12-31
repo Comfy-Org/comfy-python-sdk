@@ -421,15 +421,43 @@ def _estimate_of(payload: Any) -> CostEstimate | None:
 
     Never raises: by the time this runs the submit has succeeded and the
     request is queued, so a quote that is absent or malformed is "no quote",
-    not a failure of the call. An optional field of the wrong type is left
-    ``None`` rather than coerced, and a missing or mistyped required field
-    drops the whole quote — a half-read quote is worse than none.
+    not a failure of the call. The quote itself is nested under the body's
+    ``estimate`` object; see :func:`_parse_cost_estimate` for how it is read.
     """
     if not isinstance(payload, Mapping):
         return None
     estimate = payload.get("estimate")
     if not isinstance(estimate, Mapping):
         return None
+    return _parse_cost_estimate(estimate)
+
+
+def _estimate_response_of(payload: Any) -> CostEstimate | None:
+    """The quote on the standalone estimate route's own ``200`` body, or ``None``.
+
+    That route answers the quote directly as its body — unlike the queued
+    submit, which nests it under an ``estimate`` object — so this reads
+    ``payload`` itself rather than one of its fields. Still never raises, for
+    the reason :func:`_estimate_of` gives: a malformed body is "no quote", and
+    it is :meth:`~comfy_sdk.models.Models.estimate` that turns that into the
+    SDK's own failure, because on this route — unlike a submit — an unreadable
+    ``200`` has no quote to fall back on.
+    """
+    if not isinstance(payload, Mapping):
+        return None
+    return _parse_cost_estimate(payload)
+
+
+def _parse_cost_estimate(estimate: Mapping[str, Any]) -> CostEstimate | None:
+    """A :class:`CostEstimate` read field by field out of ``estimate``, or ``None``.
+
+    Shared by :func:`_estimate_of` (the queued submit's nested object) and
+    :func:`_estimate_response_of` (the standalone estimate route's own body) —
+    same shape, two places it shows up on the wire. An optional field of the
+    wrong type is left ``None`` rather than coerced, and a missing or
+    mistyped required field drops the whole quote — a half-read quote is
+    worse than none.
+    """
 
     def text(name: str) -> str | None:
         value = estimate.get(name)

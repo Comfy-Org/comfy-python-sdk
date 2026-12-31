@@ -74,6 +74,8 @@ from .model_catalog import (
     AsyncModelList,
     ModelList,
     SchemaResult,
+    _acall,
+    _call,
     aget_schema,
     get_schema,
 )
@@ -81,11 +83,13 @@ from .model_requests import (
     _CANCEL_FAILURES,
     _CANCEL_TIMEOUT,
     AsyncRequestHandle,
+    CostEstimate,
     DetachedRequest,
     QueueUpdate,
     RequestHandle,
     _completed,
     _estimate_of,
+    _estimate_response_of,
     _last,
     _remaining,
     _request_id_of,
@@ -573,6 +577,25 @@ def _run_result(
     )
 
 
+def _estimate_result(body: Any) -> CostEstimate:
+    """The quote a cost-estimate ``200`` carries, or :class:`ComfyError`.
+
+    Unlike :func:`comfy_sdk.model_requests._estimate_of` on a queued submit —
+    where a quote is one optional extra on top of an otherwise-successful
+    call, so a malformed one is read as "no quote" — this route's entire job
+    is the quote: a ``200`` whose body cannot be read as one is this SDK's own
+    failure to report as such, not a fake zero or a silent ``None``.
+    """
+    quote = _estimate_response_of(body)
+    if quote is None:
+        raise ComfyError(
+            "the estimate route answered 200 with a body that is not a readable "
+            "RouterCostEstimate, so no quote could be read from it",
+            code="invalid_response",
+        )
+    return quote
+
+
 class Models(_ModelsBase):
     """``client.models`` on :class:`~comfy_sdk.client.Comfy`.
 
@@ -985,6 +1008,77 @@ class Models(_ModelsBase):
             timeout=timeout,
         )
         return _run_result(body, headers, handed_off=handed_off)
+
+    # -- pricing: quote a call before running it ---------------------------
+    def estimate(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        model_provider: str | None = None,
+        timeout: float | httpx.Timeout | None = DISCOVERY_TIMEOUT,
+    ) -> CostEstimate:
+        """Price ``model`` with ``arguments`` before running it, without running it.
+
+        ``POST {router_base_url}/v2/models/{provider}/{model}/estimate``.
+        ``model`` is the same canonical ``{provider}/{model}`` id :meth:`run`
+        takes, validated the same way before any request; ``arguments`` is the
+        partner model's own native JSON input, identical to the body
+        :meth:`run` would send for this call. Nothing is dispatched to a
+        provider and nothing is charged: the body is validated against the
+        model's own input schema first, exactly as a default run validates it,
+        so a body that fails that schema raises the same typed validation
+        failure here as on :meth:`run`. ``model_provider`` prices the body as
+        Router would dispatch it on that leg, translated the same way a run
+        with the same argument would be.
+
+        Because nothing runs, this sends no ``Idempotency-Key`` — the route
+        reserves none, so there is no resend-safety question an
+        ``Idempotency-Key`` would exist to answer — and a failed attempt is
+        retried under the client's policy as a safe read is (:meth:`schema`,
+        :meth:`list`), not as :meth:`run` is: a ``503`` or a read timeout here
+        is retried at the policy's ordinary pace whenever it retries at all,
+        rather than needing ``retry_possibly_in_flight`` opted in.
+
+        Returns a :class:`~comfy_sdk.model_requests.CostEstimate` — the same
+        type :attr:`~comfy_sdk.model_requests.RequestHandle.estimate` exposes
+        on a queued submit, built here from this route's own ``200`` body
+        rather than from an ``estimate`` object nested inside one. **Read**
+        :attr:`~comfy_sdk.model_requests.CostEstimate.source` **before
+        reading any amount**: only ``exact`` and ``free`` carry
+        :attr:`~comfy_sdk.model_requests.CostEstimate.amount` (``free`` as
+        ``"0"``); ``estimated`` carries
+        :attr:`~comfy_sdk.model_requests.CostEstimate.min_amount` /
+        :attr:`~comfy_sdk.model_requests.CostEstimate.max_amount` instead, and
+        ``unknown`` carries neither, only
+        :attr:`~comfy_sdk.model_requests.CostEstimate.reason`. **An absent
+        amount never means free.** This is a **list-price estimate, not the
+        final charge** — the settled charge in the workspace's usage and
+        billing records is what is paid — and it is **not a price lock**: a
+        run is charged at the rates in force when it is rated, not at
+        :attr:`~comfy_sdk.model_requests.CostEstimate.pricing_as_of`. Unlike
+        the queued submit's embedded quote, this route sets its own
+        non-blocking :attr:`~comfy_sdk.model_requests.CostEstimate.warnings`
+        on the response itself, so they land here whether or not a submit
+        would have carried any.
+
+        If estimates are switched off for the deployment, or the model cannot
+        run yet, this raises :class:`~comfy_sdk.router_exceptions.NotEnabled`
+        either way (``403`` ``not_enabled``) — read ``.detail`` to tell the two
+        apart, exactly as :meth:`submit` documents for the same bucket. A
+        ``200`` whose body cannot be read as a quote raises
+        :class:`~comfy_sdk.ComfyError` (``code="invalid_response"``) rather
+        than being read as a free or zero one.
+        """
+        low = cast(ComfyLow, self._low)
+        payload = deepcopy(dict(arguments))
+        body, _ = _call(
+            self._retry,
+            lambda: low.post_model_estimate(
+                model, payload, model_provider=model_provider, timeout=timeout
+            ),
+        )
+        return _estimate_result(body)
 
     def submit(
         self,
@@ -1433,6 +1527,26 @@ class AsyncModels(_ModelsBase):
             timeout=timeout,
         )
         return _run_result(body, headers, handed_off=handed_off)
+
+    # -- pricing: quote a call before running it ---------------------------
+    async def estimate(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        model_provider: str | None = None,
+        timeout: float | httpx.Timeout | None = DISCOVERY_TIMEOUT,
+    ) -> CostEstimate:
+        """Awaitable :meth:`Models.estimate` — same arguments, same result."""
+        low = cast(AsyncComfyLow, self._low)
+        payload = deepcopy(dict(arguments))
+        body, _ = await _acall(
+            self._retry,
+            lambda: low.post_model_estimate(
+                model, payload, model_provider=model_provider, timeout=timeout
+            ),
+        )
+        return _estimate_result(body)
 
     async def submit(
         self,

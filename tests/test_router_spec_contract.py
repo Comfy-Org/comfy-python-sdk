@@ -14,11 +14,13 @@ restated here:
   :data:`comfy_low.transport._MODEL_RUN_PATH_TEMPLATE` and
   :data:`comfy_sdk.COMFY_ROUTER_BASE_URL` -- and, the same way, the two
   discovery routes ``models.list()`` / ``models.schema()`` read, by their
-  ``get.operationId`` (``listRouterModels``, ``getRouterModelInputSchema``).
+  ``get.operationId`` (``listRouterModels``, ``getRouterModelInputSchema``),
+  and the pre-flight cost estimate ``models.estimate()`` posts to, by
+  ``estimateRouterModelCost``.
 
 Neither is generated, so a Router spec sync is the moment they can drift. The
 failures guarded against are a sync landing a new bucket that then reaches
-callers as an untyped ``RouterError``, and a sync **moving the path** (the
+callers as an untyped ``RouterError``, and a sync **moving a path** (the
 ``/v1`` -> ``/v2`` move already on the roadmap) while the constant the SDK
 posts to stays where it was -- with nothing going red either time.
 
@@ -26,8 +28,10 @@ That is also why the assertions are written against the file rather than
 against a list copied out of it. A test that restated the set would pass a sync
 it should have failed.
 
-``scripts/check_drift.py`` runs the same comparison in CI's codegen-drift job,
-which is the gate that catches it even for someone who only ran the linters.
+``scripts/check_drift.py`` runs the same comparison for the error set and the
+``runRouterModel`` route in CI's codegen-drift job, which is the gate that
+catches those two even for someone who only ran the linters; the discovery and
+estimate route pins below are this test suite's alone.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ import yaml
 
 from comfy_low.transport import (
     _MODEL_CATALOG_PATH,
+    _MODEL_ESTIMATE_PATH_TEMPLATE,
     _MODEL_RUN_PATH_TEMPLATE,
     _MODEL_SCHEMA_PATH_TEMPLATE,
     model_catalog_path,
@@ -298,6 +303,28 @@ def test_run_path_matches_vendored_spec() -> None:
     assert declared_host == COMFY_ROUTER_BASE_URL, (
         f"the vendored spec's servers[0].url is {declared_host!r} and the SDK defaults to "
         f"{COMFY_ROUTER_BASE_URL!r} -- update comfy_low.transport.ROUTER_BASE_URL"
+    )
+
+
+def test_estimate_path_matches_vendored_spec() -> None:
+    """The bound cost-estimate path is the spec's, read out of it the same way.
+
+    Unlike the queue routes, ``estimateRouterModelCost`` IS already in the
+    vendored contract, so there is no excuse for ``_MODEL_ESTIMATE_PATH_TEMPLATE``
+    to drift from it the way the queue routes are still allowed to.
+    """
+    doc = yaml.safe_load(ROUTER_SPEC.read_text(encoding="utf-8"))
+    declared = [
+        path
+        for path, item in (doc.get("paths") or {}).items()
+        if isinstance(item, dict)
+        and isinstance(item.get("post"), dict)
+        and item["post"].get("operationId") == "estimateRouterModelCost"
+    ]
+    assert declared == [_MODEL_ESTIMATE_PATH_TEMPLATE], (
+        f"the vendored spec declares estimateRouterModelCost at {declared} and the SDK posts "
+        f"to {_MODEL_ESTIMATE_PATH_TEMPLATE!r} -- update "
+        "comfy_low.transport._MODEL_ESTIMATE_PATH_TEMPLATE"
     )
 
 

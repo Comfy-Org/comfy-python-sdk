@@ -22,9 +22,17 @@ the fuller account of each version, including verification notes.
   response while its links last. Before this, the value arriving as an `error_type` raised a bare
   `RouterError`.
 - `CostEstimate.warnings`, a tuple of the new `RouterWarning` (`code`, `field`, `message`), for the
-  field the synced Router spec adds to the cost estimate. Router sets it only on its standalone
-  estimate route. A queued submit returns its warnings beside the estimate, which the SDK does not
-  expose yet, so an empty `handle.estimate.warnings` does not mean the submit had none.
+  field the synced Router spec adds to the cost estimate. Router sets it only on the standalone
+  estimate route (`Models.estimate`); a queued submit returns its warnings beside the `estimate`
+  object rather than inside it, so `handle.estimate.warnings` is always empty there.
+- `Models.estimate` / `AsyncModels.estimate` — `client.models.estimate(model, arguments)` prices a
+  model call before running it: `POST /v2/models/{provider}/{model}/estimate`, the same native body
+  `run` would send, priced exactly as `run` would dispatch it, without running or charging anything.
+  Returns the same `CostEstimate` that `RequestHandle.estimate` exposes on a queued submit, including
+  this route's own `warnings`. It is a list-price estimate, not the final charge, and not a price
+  lock; an absent `amount` never means free. Validates the model id the same way `run` does, and
+  retries like a discovery read (`schema`/`list`) rather than like `run`, since the route takes no
+  `Idempotency-Key` and retrying it is always safe.
 
 ## [0.9.0] - 2026-12-22
 
