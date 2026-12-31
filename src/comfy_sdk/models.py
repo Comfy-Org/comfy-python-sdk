@@ -395,10 +395,12 @@ class RouterRunResult:
     """``X-Comfy-Router-Fallback-Provider``: the provider that ultimately served this call.
 
     Present ONLY when ``fallback_provider`` retried against a second provider
-    and that retry succeeded -- never a provider that was attempted and also
-    failed. ``None`` therefore means "the provider asked for served it", which
-    is the common case; it does not mean "unknown" -- except on a run that was
-    :attr:`handed_off`, where it means "not disclosed".
+    and that retry succeeded, or when a provider's own fallback chain served the
+    call, named by the rung that did (for example ``secondary-gcp``) -- never a
+    provider that was attempted and also failed. ``None`` therefore means "the
+    provider asked for served it", which is the common case; it does not mean
+    "unknown" -- except on a run that was :attr:`handed_off`, where it means
+    "not disclosed".
     """
 
     dropped_params: tuple[str, ...] | None

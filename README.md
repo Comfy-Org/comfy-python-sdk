@@ -1412,7 +1412,7 @@ firing is not by itself proof that Router answered. Keep an `except ComfyError`
 outside the clause above if you need to handle the rest in the same place.
 
 `RouterError` is exported from the package root because it is the handler most
-callers write first. The twenty-five per-bucket classes stay in
+callers write first. The twenty-six per-bucket classes stay in
 `comfy_sdk.router_exceptions` — `InvalidInput`, `ContentPolicyViolation`,
 `ProviderError`, `ProviderTimeout`, `InsufficientCredits`, `BudgetExceeded`,
 `BudgetCheckUnavailable`, `ModelNotFound`,
@@ -1420,7 +1420,7 @@ callers write first. The twenty-five per-bucket classes stay in
 `InternalError`, `DeadlineExceeded`, `NotEnabled`, `ServiceUnavailable`,
 `RateLimited`, `Cancelled`, `QueueTimeout`, `RequestNotFound`,
 `QueueBacklogFull`, `ResultExpired`, `ByokCredentialRejected`, `NoOutput`,
-`PersistOutputsForbidden` — one import path
+`PersistOutputsForbidden`, `PersistOutputsSaveFailed` — one import path
 for the whole set rather than half of it here and half of it there. A bucket added to Router after your installed version
 arrives as `RouterError` itself, with the raw value readable on `.error_type`.
 

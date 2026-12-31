@@ -10,6 +10,16 @@ the fuller account of each version, including verification notes.
 
 ## [Unreleased]
 
+### Added
+
+- `PersistOutputsSaveFailed` in `comfy_sdk.router_exceptions`, for the Router bucket
+  `persist_outputs_save_failed` from the synced Router spec: a synchronous run sent with
+  `persist_outputs=true` succeeded, but saving its outputs into the workspace did not finish.
+  Router reports it only when the request is looked up, never on the run's own response. Do not run
+  the request again to retry the save, because that starts and charges a new generation; download
+  the output from the original response while its links last. Before this, it arrived as a bare
+  `RouterError`.
+
 ## [0.9.0] - 2026-12-22
 
 ### Added
