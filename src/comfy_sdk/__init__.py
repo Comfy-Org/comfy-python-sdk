@@ -79,6 +79,7 @@ from .model_requests import (
     DetachedRequest,
     QueueUpdate,
     RequestHandle,
+    RouterWarning,
 )
 from .models import BinaryResult
 from .outputs import AsyncOutput, DownloadUrl, Output
@@ -146,6 +147,7 @@ __all__ = [
     "AsyncRequestHandle",
     "QueueUpdate",
     "CostEstimate",
+    "RouterWarning",
     "COMPLETED",
     "Output",
     "AsyncOutput",

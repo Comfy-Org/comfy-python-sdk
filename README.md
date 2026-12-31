@@ -829,6 +829,52 @@ typed Router exceptions (see
 a 30-second timeout. Pass `timeout=` seconds, an `httpx.Timeout`, or `None` to
 wait indefinitely.
 
+### `models.estimate` — price a call before running it
+
+```python
+quote = client.models.estimate("bfl/flux-2-pro", {"prompt": "a cat"})
+if quote.is_exact or quote.is_free:
+    print(quote.amount)                    # dollars as a decimal string, e.g. "0.04"; "0" if free
+elif quote.is_estimated:
+    print(quote.min_amount, quote.max_amount)
+else:
+    print(quote.reason)                    # is_unknown: no figure, just why
+```
+
+That is `POST https://api.comfy.org/v2/models/bfl/flux-2-pro/estimate`: the
+same native body `models.run` would send, priced **without running or charging
+anything**. The quote covers one provider, named in `quote.provider`: the
+`model_provider` you pass, with the body translated for it as `run` would, or
+the model's own provider when you omit it. A `run` that omits `model_provider`
+may be served by another provider Router selects or falls back to, at that
+provider's rate, so pass the same `model_provider` to both, and
+`fallback_provider=False` to `run`, when the two must match. The model id is
+validated exactly as `models.run` validates it, before any request, and a body that fails the
+model's own input schema raises the same typed validation failure `run` would
+raise for it.
+
+The return value is a `CostEstimate` — the same type `handle.estimate` exposes
+on a queued submit (above), so both read the same way. **Read `source` before
+reading any amount**: only `exact` and `free` carry `amount` (`free` as
+`"0"`); `estimated` carries `min_amount` / `max_amount` instead; `unknown`
+carries neither, only `reason`. **An absent `amount` never means free** — only
+`is_free` does. It is a **list-price estimate, not the final charge**: the
+settled charge in your workspace's usage and billing records is what you pay,
+and it is **not a price lock** — a run is charged at the rates in force when
+it is rated, not at `pricing_as_of`. Unlike the queued submit's embedded
+quote, this route sets its own non-blocking `warnings` (`code`, `field`,
+`message`) on the response itself, so they are always populated here when
+Router has one, whether or not a submit of the same body would carry any.
+
+If estimates are switched off for the deployment, or the model cannot run yet,
+this raises `NotEnabled` (`403` `not_enabled`) either way — read `.detail` to
+tell the two apart, exactly as `models.submit` documents for the same bucket.
+The route reserves no `Idempotency-Key` — nothing is dispatched or charged, so
+there is nothing for one to protect — and a failed attempt is retried like
+`models.schema` / `models.list` rather than like `models.run`: retrying an
+estimate is always safe, and it never retries past the policy's `max_elapsed`.
+`await client.models.estimate(...)` is the async form.
+
 ### Image to image — upload an asset first
 
 An image-to-image model takes an image *as input*, and Router forwards the

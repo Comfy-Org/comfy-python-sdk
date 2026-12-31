@@ -156,6 +156,12 @@ _MODEL_REQUEST_CANCEL_PATH_TEMPLATE = _MODEL_REQUEST_PATH_TEMPLATE + "/cancel"
 _MODEL_CATALOG_PATH = "/v2/models"
 _MODEL_SCHEMA_PATH_TEMPLATE = _MODEL_RUN_PATH_TEMPLATE + "/openapi.json"
 
+#: Route for a model's pre-flight cost estimate (``operationId:
+#: estimateRouterModelCost``), verbatim from ``spec/router-openapi.yaml``.
+#: Pinned against the vendored file by ``tests/test_router_spec_contract.py``
+#: exactly as :data:`_MODEL_RUN_PATH_TEMPLATE` is.
+_MODEL_ESTIMATE_PATH_TEMPLATE = _MODEL_RUN_PATH_TEMPLATE + "/estimate"
+
 #: Default timeout for a discovery read. Both routes answer from a catalog the
 #: server already holds, so nothing here waits on a generation — the bound is
 #: the client's ordinary 30s, stated here so it does not silently follow a
@@ -472,6 +478,34 @@ def model_run_request(
     if respond_async:
         headers["Prefer"] = "respond-async"
     return path, body, headers
+
+
+def model_estimate_request(
+    model: str,
+    arguments: Mapping[str, Any],
+    *,
+    model_provider: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Sans-IO ``(path, json_body)`` for one pre-flight cost estimate.
+
+    Same model-id addressing and the same verbatim body as
+    :func:`model_run_request` — the point of the route is to price the body
+    :meth:`ComfyLow.post_model_run` would send for the same call, so the two
+    builders stay in lockstep. ``model_provider`` is the one query parameter
+    this route takes, sent only when given.
+
+    Unlike :func:`model_run_request` and :func:`model_submit_request`, this
+    builder returns no headers: the estimate route reserves no
+    ``Idempotency-Key`` (nothing is dispatched or charged, so there is nothing
+    for one to protect), and it takes no ``Prefer``.
+    """
+    provider, name = parse_model_id(model)
+    path = _MODEL_ESTIMATE_PATH_TEMPLATE.format(
+        provider=quote(provider, safe=""), model=quote(name, safe="")
+    )
+    if model_provider is not None:
+        path = f"{path}?{urlencode([('model_provider', model_provider)])}"
+    return path, dict(arguments)
 
 
 def parse_request_id(request_id: str) -> str:
@@ -1798,6 +1832,40 @@ class ComfyLow:
         resp = self.raw_request("POST", url, headers=headers, json=body, timeout=timeout)
         return self._p.parse_run_outcome(resp), resp.headers
 
+    def post_model_estimate(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        model_provider: str | None = None,
+        timeout: Any = _UNSET,
+    ) -> tuple[dict[str, Any], httpx.Headers]:
+        """POST ``{router_base_url}/v2/models/{provider}/{model}/estimate`` — a pre-flight quote.
+
+        Prices ``arguments`` on the ``model_provider`` leg, or on the model's
+        own provider when that is omitted -- a run that omits it may be served
+        by another provider, at that provider's rate. Nothing runs and nothing
+        is charged, and the body is
+        validated against the model's own input schema first, so a body that
+        fails it answers the same ``422`` here as on the run.
+
+        The timeout is the client's ordinary default rather than
+        :data:`MODEL_RUN_TIMEOUT` — like :meth:`post_model_submit`, nothing
+        here waits on a generation.
+
+        Returns ``(body, headers)`` for symmetry with the rest of this family,
+        though the body alone — a ``RouterCostEstimate`` — is the whole
+        answer; this route's ``200`` carries no disclosure header the body
+        does not already state.
+
+        Raises ``TypeError``/``ValueError`` from :func:`parse_model_id` before
+        any request when ``model`` is not a ``{provider}/{model}`` id.
+        """
+        path, body = model_estimate_request(model, arguments, model_provider=model_provider)
+        url = self._p.router_base_url + path
+        resp = self.raw_request("POST", url, json=body, timeout=timeout)
+        return self._p.parse_or_raise(resp, (200,)), resp.headers
+
     # -- models: the queued form ------------------------------------------
     #
     # These four return the response HEADERS alongside the decoded body, which
@@ -2378,6 +2446,20 @@ class AsyncComfyLow:
         url = self._p.router_base_url + path
         resp = await self.raw_request("POST", url, headers=headers, json=body, timeout=timeout)
         return self._p.parse_run_outcome(resp), resp.headers
+
+    async def post_model_estimate(
+        self,
+        model: str,
+        arguments: Mapping[str, Any],
+        *,
+        model_provider: str | None = None,
+        timeout: Any = _UNSET,
+    ) -> tuple[dict[str, Any], httpx.Headers]:
+        """Async :meth:`ComfyLow.post_model_estimate`."""
+        path, body = model_estimate_request(model, arguments, model_provider=model_provider)
+        url = self._p.router_base_url + path
+        resp = await self.raw_request("POST", url, json=body, timeout=timeout)
+        return self._p.parse_or_raise(resp, (200,)), resp.headers
 
     # -- models: the queued form ------------------------------------------
     async def post_model_submit(

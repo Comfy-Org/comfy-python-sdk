@@ -15,10 +15,27 @@ the fuller account of each version, including verification notes.
 - `PersistOutputsSaveFailed` in `comfy_sdk.router_exceptions`, for the Router bucket
   `persist_outputs_save_failed` from the synced Router spec: a synchronous run sent with
   `persist_outputs=true` succeeded, but saving its outputs into the workspace did not finish.
-  Router reports it only when the request is looked up, never on the run's own response. Do not run
-  the request again to retry the save, because that starts and charges a new generation; download
-  the output from the original response while its links last. Before this, it arrived as a bare
+  Router reports it only when the request is looked up, as `asset_save_error_type` beside an absent
+  `error_type`, never on the run's own response. A status read carrying it that way does not raise,
+  because the run succeeded; read it from `QueueUpdate.raw`. Do not run the request again to retry
+  the save, because that starts and charges a new generation; download the output from the original
+  response while its links last. Before this, the value arriving as an `error_type` raised a bare
   `RouterError`.
+- `CostEstimate.warnings`, a tuple of the new `RouterWarning` (`code`, `field`, `message`), for the
+  field the synced Router spec adds to the cost estimate. Router sets it only on the standalone
+  estimate route (`Models.estimate`); a queued submit returns its warnings beside the `estimate`
+  object rather than inside it, which the SDK does not expose yet, so an empty
+  `handle.estimate.warnings` does not mean the submit had none.
+- `Models.estimate` / `AsyncModels.estimate` — `client.models.estimate(model, arguments)` prices a
+  model call before running it: `POST /v2/models/{provider}/{model}/estimate`, the same native body
+  `run` would send, without running or charging anything. It prices the `model_provider` you name,
+  or the model's own provider when omitted; a `run` that omits it may be served by another provider
+  at that provider's rate, and `CostEstimate.provider` says which one was priced.
+  Returns the same `CostEstimate` that `RequestHandle.estimate` exposes on a queued submit, including
+  this route's own `warnings`. It is a list-price estimate, not the final charge, and not a price
+  lock; an absent `amount` never means free. Validates the model id the same way `run` does, and
+  retries like a discovery read (`schema`/`list`) rather than like `run`, since the route takes no
+  `Idempotency-Key` and retrying it is always safe, and never past the policy's `max_elapsed`.
 
 ## [0.9.0] - 2026-12-22
 

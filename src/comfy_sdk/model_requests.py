@@ -49,7 +49,7 @@ from typing import Any, Generic, TypeVar
 
 import httpx
 
-from comfy_low.errors import ApiError
+from comfy_low.errors import ApiError, clean_body_excerpt
 from comfy_low.transport import AsyncComfyLow, BinaryResult, ComfyLow, parse_request_id
 
 from . import _core
@@ -155,13 +155,39 @@ _QUOTED_SOURCES = ("exact", "estimated", "free")
 #: can always hand :attr:`CostEstimate.amount` to ``Decimal``.
 _DECIMAL_AMOUNT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
+#: Longest string kept on a :class:`RouterWarning`. Generous beside the error
+#: excerpt's own limit, because the message is an explanation meant to be shown
+#: whole, yet still bounded so one note cannot flood a log line.
+_WARNING_TEXT_LIMIT = 1024
+
+
+@dataclass(frozen=True)
+class RouterWarning:
+    """A non-blocking note about how the inputs of an accepted request combine.
+
+    Plain data, not a Python :class:`Warning`: nothing is raised or emitted.
+    Each string is the server's, made safe to print: unprintable characters
+    become spaces, whitespace collapses, and the length is bounded.
+    :attr:`CostEstimate.raw` keeps the text as it was sent.
+    """
+
+    #: A stable reason code such as ``setting_conflict``, and an open string:
+    #: treat one you do not recognise as a generic warning.
+    code: str
+    #: The request field the note is about, as a path such as ``body.duration``.
+    field: str
+    #: A human-readable explanation. Do not parse it.
+    message: str
+
 
 @dataclass(frozen=True)
 class CostEstimate:
-    """Router's pre-flight cost quote for one queued request.
+    """Router's pre-flight cost quote for one model call.
 
-    Read from the ``estimate`` object on the queued submit's ``201`` body and
-    exposed as :attr:`RequestHandle.estimate`. It is priced before dispatch, in
+    Returned by :meth:`comfy_sdk.models.Models.estimate`, which prices a call
+    without running it, and exposed as :attr:`RequestHandle.estimate` on a
+    queued submit, where it is read from the ``estimate`` object on the
+    ``201`` body. It is priced before dispatch, in
     US dollars, at Comfy's standard **list price** -- or, for a model billed
     the cost its vendor reports, estimated from the vendor's published price
     list. It does not reflect negotiated or customer-specific rates, and it is
@@ -224,10 +250,17 @@ class CostEstimate:
     #: ``unknown``: ``not_quotable``, ``unpriced_model``, ``byok`` or
     #: ``pricing_unavailable``, and an open string like :attr:`source`.
     reason: str | None = None
-    #: The decoded ``estimate`` object, unmodified — the escape hatch for a
+    #: The decoded quote object, unmodified — the escape hatch for a
     #: field this dataclass does not model yet. Left out of the hash, so a
     #: quote stays hashable like the frozen value it is.
     raw: Mapping[str, Any] = field(default_factory=dict, hash=False)
+    #: Non-blocking notes about the request's inputs, from the quote object
+    #: itself. Router sets them there only on its standalone estimate route
+    #: (:meth:`comfy_sdk.models.Models.estimate`); a queued submit returns its
+    #: warnings beside the ``estimate``, not in it, so on
+    #: :attr:`RequestHandle.estimate` this is expected to be empty and does
+    #: **not** mean the submit had no warnings.
+    warnings: tuple[RouterWarning, ...] = ()
 
     @property
     def is_exact(self) -> bool:
@@ -375,20 +408,71 @@ def _request_id_of(payload: Any) -> str:
         ) from exc
 
 
+def _warnings_of(value: Any) -> tuple[RouterWarning, ...]:
+    """The readable entries of a ``warnings`` array; never raises.
+
+    An entry missing one of its three required strings, or naming a blank one,
+    is dropped on its own: the notes are advisory, so a malformed one must not
+    cost the caller the quote it arrived with. The strings are server-controlled
+    text meant for display, so they are cleaned as error messages are.
+    """
+    if not isinstance(value, list):
+        return ()
+    found: list[RouterWarning] = []
+    for entry in value:
+        if not isinstance(entry, Mapping):
+            continue
+        code, where, message = (
+            clean_body_excerpt(entry.get(name), limit=_WARNING_TEXT_LIMIT)
+            for name in ("code", "field", "message")
+        )
+        if code is not None and where is not None and message is not None:
+            found.append(RouterWarning(code=code, field=where, message=message))
+    return tuple(found)
+
+
 def _estimate_of(payload: Any) -> CostEstimate | None:
     """The cost quote a submit response carries, or ``None``.
 
     Never raises: by the time this runs the submit has succeeded and the
     request is queued, so a quote that is absent or malformed is "no quote",
-    not a failure of the call. An optional field of the wrong type is left
-    ``None`` rather than coerced, and a missing or mistyped required field
-    drops the whole quote — a half-read quote is worse than none.
+    not a failure of the call. The quote itself is nested under the body's
+    ``estimate`` object; see :func:`_parse_cost_estimate` for how it is read.
     """
     if not isinstance(payload, Mapping):
         return None
     estimate = payload.get("estimate")
     if not isinstance(estimate, Mapping):
         return None
+    return _parse_cost_estimate(estimate)
+
+
+def _estimate_response_of(payload: Any) -> CostEstimate | None:
+    """The quote on the standalone estimate route's own ``200`` body, or ``None``.
+
+    That route answers the quote directly as its body — unlike the queued
+    submit, which nests it under an ``estimate`` object — so this reads
+    ``payload`` itself rather than one of its fields. Still never raises, for
+    the reason :func:`_estimate_of` gives: a malformed body is "no quote", and
+    it is :meth:`~comfy_sdk.models.Models.estimate` that turns that into the
+    SDK's own failure, because on this route — unlike a submit — an unreadable
+    ``200`` has no quote to fall back on.
+    """
+    if not isinstance(payload, Mapping):
+        return None
+    return _parse_cost_estimate(payload)
+
+
+def _parse_cost_estimate(estimate: Mapping[str, Any]) -> CostEstimate | None:
+    """A :class:`CostEstimate` read field by field out of ``estimate``, or ``None``.
+
+    Shared by :func:`_estimate_of` (the queued submit's nested object) and
+    :func:`_estimate_response_of` (the standalone estimate route's own body) —
+    same shape, two places it shows up on the wire. An optional field of the
+    wrong type is left ``None`` rather than coerced, and a missing or
+    mistyped required field drops the whole quote — a half-read quote is
+    worse than none.
+    """
 
     def text(name: str) -> str | None:
         value = estimate.get(name)
@@ -432,6 +516,7 @@ def _estimate_of(payload: Any) -> CostEstimate | None:
         model=model,
         pricing_as_of=pricing_as_of,
         raw=dict(estimate),
+        warnings=_warnings_of(estimate.get("warnings")),
     )
     if source not in _QUOTED_SOURCES:
         # Read as `unknown`, which carries no figure whatever else arrived.
@@ -1092,4 +1177,5 @@ __all__ = [
     "DetachedRequest",
     "QueueUpdate",
     "RequestHandle",
+    "RouterWarning",
 ]

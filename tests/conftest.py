@@ -326,6 +326,60 @@ class ServerState:
     # The `X-Comfy-Request-Id` both discovery routes stamp on their answers.
     discovery_request_id: str = "req_discovery_01"
 
+    # --- the pre-flight cost estimate (POST .../estimate) ---
+    # The RouterCostEstimate body a successful estimate answers with, sent
+    # verbatim — so a test can send a shape the SDK did not ask for (a
+    # malformed one included).
+    estimate_result: dict[str, Any] = field(
+        default_factory=lambda: {
+            "source": "exact",
+            "currency": "USD",
+            "amount": "0.04",
+            "amount_cents": 4.0,
+            "credits": 8.44,
+            "provider": "bfl",
+            "model": "bfl/flux-2-pro",
+            "pricing_as_of": "2026-01-01T00:00:00Z",
+        }
+    )
+    # The `X-Comfy-Request-Id` stamped on a 200.
+    estimate_request_id: str = "req_estimate_01"
+    # Status code for a successful estimate.
+    estimate_status: int = 200
+    # (status, code) answered instead of a quote — permanent, in Router's own
+    # error shape (the bucket on `X-Comfy-Error-Type`, a `{detail, error_type}`
+    # body): the estimate route is fronted by Router like the run route, never
+    # by the v2 `{error: {code, message}}` envelope.
+    estimate_error: tuple[int, str] | None = None
+    # The human-readable string that error answers with; None sends a generic
+    # one.
+    estimate_error_message: str | None = None
+    # Estimates that fail transiently before one succeeds, and the (status,
+    # code, Retry-After) each answers with — proves a retried estimate costs
+    # nothing extra, since nothing about the route charges or dispatches.
+    estimate_fail_times: int = 0
+    estimate_transient_error: tuple[int, str] = (503, "service_unavailable")
+    estimate_transient_retry_after: str | None = "1"
+    # Router's per-field validation failure: a `422` whose body is
+    # `{"detail": [...]}`, this list verbatim, with the coarse bucket on
+    # `X-Comfy-Error-Type` and no `error_type` in the body — the same shape
+    # `model_run_validation_detail` models for the run route, since the spec
+    # says this is the identical `422` a bad body gets on either route. `None`
+    # leaves the estimate alone; checked before the other failure knobs.
+    estimate_validation_detail: list[Any] | None = None
+    estimate_validation_error_type: str = "invalid_input"
+    # Every estimate request's provider, model, raw path, decoded query and
+    # body, in arrival order — so a test can assert what was actually sent.
+    estimate_count: int = 0
+    last_estimate_provider: str | None = None
+    last_estimate_model: str | None = None
+    last_estimate_path: str | None = None
+    last_estimate_query: dict[str, list[str]] = field(default_factory=dict)
+    last_estimate_body: dict[str, Any] | None = None
+    # Whatever `Idempotency-Key` arrived on the request, verbatim — the route
+    # reserves none, so this is expected to always be `None`.
+    last_estimate_idempotency_key: str | None = None
+
     # --- the queued model surface (submit / status / result / cancel) ---
     # POST .../requests answers this status with a body naming a request id.
     queue_submit_status: int = 200
@@ -380,6 +434,8 @@ class ServerState:
     # `error_type` carried by the COMPLETED status — how the server reports a
     # failed or cancelled request. `None` is the ordinary success path.
     queue_error_type: str | None = None
+    # Extra fields on a completed status body (an output save's outcome, say).
+    queue_status_extra: dict[str, Any] = field(default_factory=dict)
     queue_error_detail: str | None = "the model refused the request"
     # `error_type` carried by the *result* body only, with the status reporting
     # a clean completion — the other half of "a 200 is not a success".
@@ -1034,6 +1090,14 @@ def _make_handler(state: ServerState):
             # stub here, with `COMFY_ROUTER_BASE_URL` pointed at it). The two
             # segments are the model id, so they are matched rather than
             # compared to a fixed string.
+            # Matched against the path alone (query stripped): unlike the run
+            # route above, a real call here often carries `?model_provider=`,
+            # and matching `self.path` whole would let `[^/]+` swallow the
+            # query into the model segment.
+            m = re.match(r"/v2/models/([^/]+)/([^/]+)/estimate$", urlsplit(self.path).path)
+            if m:
+                self._post_model_estimate(m.group(1), m.group(2))
+                return
             m = re.match(r"/v2/models/([^/]+)/([^/]+)$", self.path)
             if m:
                 self._post_model_run(m.group(1), m.group(2))
@@ -1142,6 +1206,7 @@ def _make_handler(state: ServerState):
                 self._json(200, body, headers=headers)
                 return
             body["status"] = "COMPLETED"
+            body.update(state.queue_status_extra)
             if state.queue_error_type:
                 body["error_type"] = state.queue_error_type
                 if state.queue_error_detail is not None:
@@ -1275,6 +1340,37 @@ def _make_handler(state: ServerState):
                 headers["Retry-After"] = retry_after
             body = {"detail": message, "error_type": code, **(extra or {})}
             self._json(status, body, headers=headers)
+
+        def _post_model_estimate(self, provider: str, model: str) -> None:
+            state.estimate_count += 1
+            state.last_estimate_provider = unquote(provider)
+            state.last_estimate_model = unquote(model)
+            state.last_estimate_path = self.path
+            state.last_estimate_query = parse_qs(urlsplit(self.path).query)
+            state.last_estimate_body = json.loads(self._read_body() or b"{}")
+            state.last_estimate_idempotency_key = self.headers.get("Idempotency-Key")
+            if state.estimate_validation_detail is not None:
+                self._json(
+                    422,
+                    {"detail": state.estimate_validation_detail},
+                    headers={"X-Comfy-Error-Type": state.estimate_validation_error_type},
+                )
+                return
+            if state.estimate_fail_times > 0:
+                state.estimate_fail_times -= 1
+                status, code = state.estimate_transient_error
+                self._router_err(status, code, retry_after=state.estimate_transient_retry_after)
+                return
+            if state.estimate_error is not None:
+                status, code = state.estimate_error
+                message = state.estimate_error_message or f"estimate error {code}"
+                self._router_err(status, code, message)
+                return
+            self._json(
+                state.estimate_status,
+                state.estimate_result,
+                headers={"X-Comfy-Request-Id": state.estimate_request_id},
+            )
 
         def _post_model_run(self, provider: str, model: str) -> None:
             state.model_run_count += 1
