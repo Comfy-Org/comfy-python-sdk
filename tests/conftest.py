@@ -344,6 +344,9 @@ class ServerState:
     # one). None omits the field, as Router does on an idempotent replay or
     # with the cost estimate off for the caller.
     queue_submit_estimate: Any = None
+    # The 201's top-level `warnings`, beside `estimate` rather than in it, sent
+    # verbatim (so a test can send a malformed one). None omits the field.
+    queue_submit_warnings: Any = None
     # `X-Comfy-Router-Dropped-Params` on the 201, verbatim; None sends no header.
     queue_submit_dropped_params: str | None = None
     # Extra members of the body of a `queue_submit_error` refusal.
@@ -1099,6 +1102,8 @@ def _make_handler(state: ServerState):
                 body["request_id"] = state.queue_request_id
             if state.queue_submit_estimate is not None:
                 body["estimate"] = state.queue_submit_estimate
+            if state.queue_submit_warnings is not None:
+                body["warnings"] = state.queue_submit_warnings
             headers = (
                 {"X-Comfy-Router-Dropped-Params": state.queue_submit_dropped_params}
                 if state.queue_submit_dropped_params is not None

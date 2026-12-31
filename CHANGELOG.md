@@ -23,8 +23,12 @@ the fuller account of each version, including verification notes.
   `RouterError`.
 - `CostEstimate.warnings`, a tuple of the new `RouterWarning` (`code`, `field`, `message`), for the
   field the synced Router spec adds to the cost estimate. Router sets it only on its standalone
-  estimate route. A queued submit returns its warnings beside the estimate, which the SDK does not
-  expose yet, so an empty `handle.estimate.warnings` does not mean the submit had none.
+  estimate route. A queued submit returns its warnings beside the estimate, so an empty
+  `handle.estimate.warnings` does not mean the submit had none; read `handle.warnings` instead.
+- `RequestHandle.warnings` / `AsyncRequestHandle.warnings`, a tuple of `RouterWarning`: the advisory
+  notes Router returns on a queued submit about how the request's inputs combine. They can be
+  present when `handle.estimate` is `None`. The tuple is empty when Router sent no readable notes,
+  and always on a handle rebuilt with `client.models.handle`.
 
 ## [0.9.0] - 2026-12-22
 

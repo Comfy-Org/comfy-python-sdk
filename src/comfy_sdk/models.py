@@ -89,6 +89,7 @@ from .model_requests import (
     _last,
     _remaining,
     _request_id_of,
+    _submit_warnings_of,
 )
 from .retry import DEFAULT_RETRY, Retrier, RetryPolicy, may_have_claimed_key
 from .router_exceptions import AlreadyCompleted, InFlight, RouterError
@@ -1043,6 +1044,10 @@ class Models(_ModelsBase):
         Router's bounded disclosure of the native fields its translation of the
         body could not carry is the handle's
         :attr:`~comfy_sdk.model_requests.RequestHandle.dropped_params`.
+
+        Router's advisory notes about how the inputs combine are the handle's
+        :attr:`~comfy_sdk.model_requests.RequestHandle.warnings`, empty when it
+        sent none. The request is queued either way.
         """
         low = cast(ComfyLow, self._low)
         key = (
@@ -1068,6 +1073,7 @@ class Models(_ModelsBase):
                     time.sleep(delay)
             request_id = _request_id_of(body)
             estimate = _estimate_of(body)
+            warnings = _submit_warnings_of(body)
         return RequestHandle(
             low,
             model,
@@ -1075,6 +1081,7 @@ class Models(_ModelsBase):
             self._retry,
             estimate=estimate,
             dropped_params=_dropped_params(headers.get(_DROPPED_PARAMS_HEADER)),
+            warnings=warnings,
         )
 
     @overload
@@ -1211,10 +1218,12 @@ class Models(_ModelsBase):
         a retry after a restart — reaches the same
         :class:`~comfy_sdk.model_requests.RequestHandle` the submitting process
         held, save for its
-        :attr:`~comfy_sdk.model_requests.RequestHandle.estimate` and
-        :attr:`~comfy_sdk.model_requests.RequestHandle.dropped_params`: both
-        arrive only on the submit's response, so a rebuilt handle's are always
-        ``None``, and a process that needs them must keep them with the ids. Makes
+        :attr:`~comfy_sdk.model_requests.RequestHandle.estimate`,
+        :attr:`~comfy_sdk.model_requests.RequestHandle.dropped_params` and
+        :attr:`~comfy_sdk.model_requests.RequestHandle.warnings`: all three
+        arrive only on the submit's response, so on a rebuilt handle the first
+        two are always ``None`` and ``warnings`` is always ``()``, and a process
+        that needs them must keep them with the ids. Makes
         no request of its own: an id that names nothing surfaces on
         the first :meth:`~comfy_sdk.model_requests.RequestHandle.status` or
         :meth:`~comfy_sdk.model_requests.RequestHandle.get`, as the server's
@@ -1466,6 +1475,7 @@ class AsyncModels(_ModelsBase):
                     await asyncio.sleep(delay)
             request_id = _request_id_of(body)
             estimate = _estimate_of(body)
+            warnings = _submit_warnings_of(body)
         return AsyncRequestHandle(
             low,
             model,
@@ -1473,6 +1483,7 @@ class AsyncModels(_ModelsBase):
             self._retry,
             estimate=estimate,
             dropped_params=_dropped_params(headers.get(_DROPPED_PARAMS_HEADER)),
+            warnings=warnings,
         )
 
     @overload

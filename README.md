@@ -970,9 +970,25 @@ the fields affected. On the handle `submit` returned, `None` means no
 translation ran or it dropped nothing; on a rebuilt handle (below) it is always
 `None`, meaning "not disclosed", whatever the original submit dropped.
 
+When inputs of an accepted request combine oddly, Router may say so, and the
+notes are on `handle.warnings`. They are advisory: the request is queued either
+way.
+
+```python
+for warning in handle.warnings:
+    print(warning.code, warning.field, warning.message)
+```
+
+`code` is an open string, so treat one you do not recognise as a generic
+warning. The notes come separately from the quote, so they can be present when
+`handle.estimate` is `None`, and `handle.estimate.warnings` does not repeat
+them. An empty tuple means Router sent none that could be read; on a rebuilt
+handle it is always empty.
+
 Rehydrate a handle in another process from the two ids that address the
-request, with no call made (the cost quote and `dropped_params` do not come back
-with it, so keep them alongside the ids if a later process needs them):
+request, with no call made (the cost quote, `dropped_params` and `warnings` do
+not come back with it, so keep them alongside the ids if a later process needs
+them):
 
 ```python
 handle = client.models.handle("fal-ai/flux-pro", request_id)

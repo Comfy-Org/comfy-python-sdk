@@ -399,6 +399,83 @@ def test_a_rehydrated_handle_has_no_estimate(server, fast_poll) -> None:
         assert client.models.handle(MODEL, rid).estimate is None
 
 
+# --- the submit's top-level warnings ----------------------------------------
+
+NOTE = {"code": "setting_conflict", "field": "body.duration", "message": "duration is ignored"}
+OTHER_NOTE = {"code": "a_future_code", "field": "body.seed", "message": "seed has no effect"}
+
+
+async def _submitted_handles() -> list[RequestHandle | AsyncRequestHandle]:
+    """One handle from each client, so every case below covers both."""
+    with _client() as client:
+        sync_handle = client.models.submit(MODEL, ARGS)
+    async with AsyncComfy(api_key="k") as aclient:
+        return [sync_handle, await aclient.models.submit(MODEL, ARGS)]
+
+
+@pytest.mark.parametrize("estimate", [EXACT_ESTIMATE, None])
+async def test_submit_exposes_top_level_warnings_with_or_without_an_estimate(
+    server, fast_poll, estimate: Any
+) -> None:
+    server.state.queue_submit_estimate = estimate
+    server.state.queue_submit_warnings = [NOTE, OTHER_NOTE]
+
+    for handle in await _submitted_handles():
+        assert handle.warnings == (RouterWarning(**NOTE), RouterWarning(**OTHER_NOTE))
+        if estimate is None:
+            assert handle.estimate is None
+        else:
+            # Beside the quote on the wire, so not folded into it here.
+            assert handle.estimate is not None
+            assert handle.estimate.warnings == ()
+
+
+async def test_warnings_inside_the_estimate_are_not_the_submits_own(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = {**EXACT_ESTIMATE, "warnings": [NOTE]}
+
+    for handle in await _submitted_handles():
+        assert handle.warnings == ()
+        assert handle.estimate is not None
+        assert handle.estimate.warnings == (RouterWarning(**NOTE),)
+
+
+async def test_malformed_submit_warnings_are_dropped_and_valid_ones_kept(server, fast_poll) -> None:
+    server.state.queue_submit_warnings = [
+        "nope",
+        NOTE,
+        {"code": "x"},
+        {**NOTE, "message": 5},
+        None,
+        OTHER_NOTE,
+    ]
+
+    for handle in await _submitted_handles():
+        assert handle.warnings == (RouterWarning(**NOTE), RouterWarning(**OTHER_NOTE))
+
+
+# ``None`` leaves the key out of the response altogether.
+@pytest.mark.parametrize("unreadable", [None, [], "nope", 5, NOTE])
+async def test_absent_or_non_list_submit_warnings_never_fail_the_submit(
+    server, fast_poll, unreadable: Any
+) -> None:
+    server.state.queue_submit_warnings = unreadable
+
+    for handle in await _submitted_handles():
+        assert handle.request_id == server.state.queue_request_id
+        assert handle.warnings == ()
+
+
+async def test_a_rehydrated_handle_has_no_warnings(server, fast_poll) -> None:
+    server.state.queue_submit_warnings = [NOTE]
+    with _client() as client:
+        submitted = client.models.submit(MODEL, ARGS)
+        assert submitted.warnings == (RouterWarning(**NOTE),)
+        assert client.models.handle(MODEL, submitted.request_id).warnings == ()
+    async with AsyncComfy(api_key="k") as aclient:
+        rebuilt = await aclient.models.handle(MODEL, submitted.request_id)
+        assert rebuilt.warnings == ()
+
+
 def test_every_queue_route_is_addressed_by_both_ids(server, fast_poll) -> None:
     server.state.queue_polls_to_complete = 0
     with _client() as client:

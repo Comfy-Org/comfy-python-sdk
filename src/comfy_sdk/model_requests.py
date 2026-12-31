@@ -248,7 +248,8 @@ class CostEstimate:
     #: object itself. Router sets them there only on its standalone estimate
     #: route; a queued submit returns its warnings beside the ``estimate``, not
     #: in it, so on :attr:`RequestHandle.estimate` this is expected to be empty
-    #: and does **not** mean the submit had no warnings.
+    #: and does **not** mean the submit had no warnings: read those from
+    #: :attr:`RequestHandle.warnings`.
     warnings: tuple[RouterWarning, ...] = ()
 
     @property
@@ -414,6 +415,17 @@ def _warnings_of(value: Any) -> tuple[RouterWarning, ...]:
         if isinstance(code, str) and isinstance(where, str) and isinstance(message, str):
             found.append(RouterWarning(code=code, field=where, message=message))
     return tuple(found)
+
+
+def _submit_warnings_of(payload: Any) -> tuple[RouterWarning, ...]:
+    """The notes a submit response carries beside its ``estimate``; never raises.
+
+    By the time this runs the request is queued, so notes that are absent or
+    unreadable are "no notes", not a failure of the call.
+    """
+    if not isinstance(payload, Mapping):
+        return ()
+    return _warnings_of(payload.get("warnings"))
 
 
 def _estimate_of(payload: Any) -> CostEstimate | None:
@@ -648,6 +660,7 @@ class _RequestHandleBase:
     _retry: RetryPolicy
     _estimate: CostEstimate | None
     _dropped_params: tuple[str, ...] | None
+    _warnings: tuple[RouterWarning, ...]
     #: The per-request HTTP timeout a poll or result fetch uses when it has no
     #: budget of its own. :data:`_INHERIT_TIMEOUT` -- every handle a caller
     #: builds -- is the client's timeout; ``models.run`` following a ``202``
@@ -711,6 +724,24 @@ class _RequestHandleBase:
         """
         return self._dropped_params
 
+    @property
+    def warnings(self) -> tuple[RouterWarning, ...]:
+        """Router's notes about how this request's inputs combine.
+
+        Advisory: the request was accepted and queued either way.
+        :attr:`RouterWarning.code` is an open string, so treat one you do not
+        recognise as a generic warning.
+
+        Read from the submit's own response, separately from :attr:`estimate`:
+        they can be present when :attr:`estimate` is ``None``, and are not
+        repeated in :attr:`CostEstimate.warnings`.
+
+        ``()`` means Router sent no readable notes. It is always ``()`` on a
+        handle rebuilt with ``client.models.handle``, whatever the original
+        submit returned.
+        """
+        return self._warnings
+
     def __repr__(self) -> str:
         estimate = "" if self._estimate is None else f", estimate={self._estimate.source!r}"
         return (
@@ -725,9 +756,9 @@ class RequestHandle(_RequestHandleBase):
     Built by ``client.models.submit`` and by ``client.models.handle``; there is
     nothing to construct by hand, and nothing in it that a second process
     cannot rebuild from :attr:`model` and :attr:`request_id` -- except
-    :attr:`estimate` and :attr:`dropped_params`, which arrive only on the
-    submit's response. Keep them alongside the two ids if a later process needs
-    them.
+    :attr:`estimate`, :attr:`dropped_params` and :attr:`warnings`, which arrive
+    only on the submit's response. Keep them alongside the two ids if a later
+    process needs them.
     """
 
     def __init__(
@@ -739,6 +770,7 @@ class RequestHandle(_RequestHandleBase):
         *,
         estimate: CostEstimate | None = None,
         dropped_params: tuple[str, ...] | None = None,
+        warnings: tuple[RouterWarning, ...] = (),
     ) -> None:
         self._low = low
         self._model = model
@@ -746,6 +778,7 @@ class RequestHandle(_RequestHandleBase):
         self._retry = retry
         self._estimate = estimate
         self._dropped_params = dropped_params
+        self._warnings = warnings
 
     # -- polling (authoritative) ------------------------------------------
     def status(self) -> QueueUpdate:
@@ -980,6 +1013,7 @@ class AsyncRequestHandle(_RequestHandleBase):
         *,
         estimate: CostEstimate | None = None,
         dropped_params: tuple[str, ...] | None = None,
+        warnings: tuple[RouterWarning, ...] = (),
     ) -> None:
         self._low = low
         self._model = model
@@ -987,6 +1021,7 @@ class AsyncRequestHandle(_RequestHandleBase):
         self._retry = retry
         self._estimate = estimate
         self._dropped_params = dropped_params
+        self._warnings = warnings
 
     async def status(self) -> QueueUpdate:
         """Awaitable :meth:`RequestHandle.status` — one authoritative poll."""
