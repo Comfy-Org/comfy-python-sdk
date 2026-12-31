@@ -344,6 +344,9 @@ class ServerState:
     # one). None omits the field, as Router does on an idempotent replay or
     # with the cost estimate off for the caller.
     queue_submit_estimate: Any = None
+    # The 201's top-level `warnings`, beside `estimate` rather than in it, sent
+    # verbatim (so a test can send a malformed one). None omits the field.
+    queue_submit_warnings: Any = None
     # `X-Comfy-Router-Dropped-Params` on the 201, verbatim; None sends no header.
     queue_submit_dropped_params: str | None = None
     # Extra members of the body of a `queue_submit_error` refusal.
@@ -380,6 +383,8 @@ class ServerState:
     # `error_type` carried by the COMPLETED status — how the server reports a
     # failed or cancelled request. `None` is the ordinary success path.
     queue_error_type: str | None = None
+    # Extra fields on a completed status body (an output save's outcome, say).
+    queue_status_extra: dict[str, Any] = field(default_factory=dict)
     queue_error_detail: str | None = "the model refused the request"
     # `error_type` carried by the *result* body only, with the status reporting
     # a clean completion — the other half of "a 200 is not a success".
@@ -1097,6 +1102,8 @@ def _make_handler(state: ServerState):
                 body["request_id"] = state.queue_request_id
             if state.queue_submit_estimate is not None:
                 body["estimate"] = state.queue_submit_estimate
+            if state.queue_submit_warnings is not None:
+                body["warnings"] = state.queue_submit_warnings
             headers = (
                 {"X-Comfy-Router-Dropped-Params": state.queue_submit_dropped_params}
                 if state.queue_submit_dropped_params is not None
@@ -1142,6 +1149,7 @@ def _make_handler(state: ServerState):
                 self._json(200, body, headers=headers)
                 return
             body["status"] = "COMPLETED"
+            body.update(state.queue_status_extra)
             if state.queue_error_type:
                 body["error_type"] = state.queue_error_type
                 if state.queue_error_detail is not None:

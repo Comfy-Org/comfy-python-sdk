@@ -517,8 +517,12 @@ class PersistOutputsSaveFailed(RouterError):
     saving its outputs into the workspace did not finish.
 
     It is a fact about the save, not about the generation. Router reports it
-    only when the request is looked up, never on the run's own response, which
-    is a ``200`` with the model's output whatever becomes of the save.
+    only when the request is looked up, as ``asset_save_error_type`` beside an
+    absent ``error_type``, never on the run's own response, which is a ``200``
+    with the model's output whatever becomes of the save. Because the run
+    itself succeeded, a status read that carries it that way does not raise:
+    read it from :attr:`QueueUpdate.raw <comfy_sdk.QueueUpdate.raw>`. This
+    class is raised only if the value arrives as an ``error_type``.
 
     It says nothing about the charge: the run is charged as usual, and saving
     adds nothing to that. Do not run the request again to retry the save,
@@ -527,7 +531,7 @@ class PersistOutputsSaveFailed(RouterError):
     """
 
     error_type = "persist_outputs_save_failed"
-    _spec_meaning_digest: str = "2bf714e68a20"
+    _spec_meaning_digest: str = "f5a7ef584086"
 
 
 # -- transport-level buckets -------------------------------------------------

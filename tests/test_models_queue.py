@@ -38,7 +38,13 @@ from comfy_low.transport import (
 )
 from comfy_sdk import AsyncComfy, BinaryResult, Comfy, QueueUpdate
 from comfy_sdk.exceptions import ComfyError
-from comfy_sdk.model_requests import COMPLETED, AsyncRequestHandle, CostEstimate, RequestHandle
+from comfy_sdk.model_requests import (
+    COMPLETED,
+    AsyncRequestHandle,
+    CostEstimate,
+    RequestHandle,
+    RouterWarning,
+)
 from comfy_sdk.retry import NO_RETRY
 from comfy_sdk.router_exceptions import (
     ContentPolicyViolation,
@@ -273,6 +279,33 @@ def test_a_malformed_estimate_is_no_quote_and_never_fails_the_submit(
     assert handle.estimate is None
 
 
+@pytest.mark.parametrize("source", ["exact", "something_new"])
+def test_estimate_warnings_are_read_and_malformed_ones_dropped(
+    server, fast_poll, source: str
+) -> None:
+    note = {"code": "setting_conflict", "field": "body.duration", "message": "ignored"}
+    server.state.queue_submit_estimate = {
+        **EXACT_ESTIMATE,
+        "source": source,
+        "warnings": [note, "nope", {"code": "x"}, {**note, "message": 5}],
+    }
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.warnings == (RouterWarning(**note),)
+    hash(estimate)
+
+
+@pytest.mark.parametrize("extra", [{}, {"warnings": None}, {"warnings": "nope"}])
+def test_an_estimate_without_readable_warnings_has_none(server, fast_poll, extra: Any) -> None:
+    server.state.queue_submit_estimate = {**EXACT_ESTIMATE, **extra}
+    estimate = _submitted_estimate()
+
+    assert estimate is not None
+    assert estimate.amount == "0.04"
+    assert estimate.warnings == ()
+
+
 def test_an_estimated_range_may_be_a_single_point(server, fast_poll) -> None:
     server.state.queue_submit_estimate = {
         **EXACT_ESTIMATE,
@@ -364,6 +397,83 @@ def test_a_rehydrated_handle_has_no_estimate(server, fast_poll) -> None:
     with _client() as client:
         rid = client.models.submit(MODEL, ARGS).request_id
         assert client.models.handle(MODEL, rid).estimate is None
+
+
+# --- the submit's top-level warnings ----------------------------------------
+
+NOTE = {"code": "setting_conflict", "field": "body.duration", "message": "duration is ignored"}
+OTHER_NOTE = {"code": "a_future_code", "field": "body.seed", "message": "seed has no effect"}
+
+
+async def _submitted_handles() -> list[RequestHandle | AsyncRequestHandle]:
+    """One handle from each client, so every case below covers both."""
+    with _client() as client:
+        sync_handle = client.models.submit(MODEL, ARGS)
+    async with AsyncComfy(api_key="k") as aclient:
+        return [sync_handle, await aclient.models.submit(MODEL, ARGS)]
+
+
+@pytest.mark.parametrize("estimate", [EXACT_ESTIMATE, None])
+async def test_submit_exposes_top_level_warnings_with_or_without_an_estimate(
+    server, fast_poll, estimate: Any
+) -> None:
+    server.state.queue_submit_estimate = estimate
+    server.state.queue_submit_warnings = [NOTE, OTHER_NOTE]
+
+    for handle in await _submitted_handles():
+        assert handle.warnings == (RouterWarning(**NOTE), RouterWarning(**OTHER_NOTE))
+        if estimate is None:
+            assert handle.estimate is None
+        else:
+            # Beside the quote on the wire, so not folded into it here.
+            assert handle.estimate is not None
+            assert handle.estimate.warnings == ()
+
+
+async def test_warnings_inside_the_estimate_are_not_the_submits_own(server, fast_poll) -> None:
+    server.state.queue_submit_estimate = {**EXACT_ESTIMATE, "warnings": [NOTE]}
+
+    for handle in await _submitted_handles():
+        assert handle.warnings == ()
+        assert handle.estimate is not None
+        assert handle.estimate.warnings == (RouterWarning(**NOTE),)
+
+
+async def test_malformed_submit_warnings_are_dropped_and_valid_ones_kept(server, fast_poll) -> None:
+    server.state.queue_submit_warnings = [
+        "nope",
+        NOTE,
+        {"code": "x"},
+        {**NOTE, "message": 5},
+        None,
+        OTHER_NOTE,
+    ]
+
+    for handle in await _submitted_handles():
+        assert handle.warnings == (RouterWarning(**NOTE), RouterWarning(**OTHER_NOTE))
+
+
+# ``None`` leaves the key out of the response altogether.
+@pytest.mark.parametrize("unreadable", [None, [], "nope", 5, NOTE])
+async def test_absent_or_non_list_submit_warnings_never_fail_the_submit(
+    server, fast_poll, unreadable: Any
+) -> None:
+    server.state.queue_submit_warnings = unreadable
+
+    for handle in await _submitted_handles():
+        assert handle.request_id == server.state.queue_request_id
+        assert handle.warnings == ()
+
+
+async def test_a_rehydrated_handle_has_no_warnings(server, fast_poll) -> None:
+    server.state.queue_submit_warnings = [NOTE]
+    with _client() as client:
+        submitted = client.models.submit(MODEL, ARGS)
+        assert submitted.warnings == (RouterWarning(**NOTE),)
+        assert client.models.handle(MODEL, submitted.request_id).warnings == ()
+    async with AsyncComfy(api_key="k") as aclient:
+        rebuilt = await aclient.models.handle(MODEL, submitted.request_id)
+        assert rebuilt.warnings == ()
 
 
 def test_every_queue_route_is_addressed_by_both_ids(server, fast_poll) -> None:
@@ -615,7 +725,7 @@ def test_a_completed_status_carrying_an_error_type_raises_the_typed_error(
 
 
 def test_a_failed_output_save_read_by_lookup_raises_its_own_class(server, fast_poll) -> None:
-    """The one bucket the contract reports only on a lookup, never on the run."""
+    """Should the bucket ever arrive as an `error_type`, it is still typed."""
     server.state.queue_polls_to_complete = 0
     server.state.queue_error_type = "persist_outputs_save_failed"
 
@@ -627,6 +737,23 @@ def test_a_failed_output_save_read_by_lookup_raises_its_own_class(server, fast_p
     # No failing status, so no retry policy resends (and re-charges) the run.
     assert excinfo.value.http_status is None
     assert server.state.queue_submit_count == 0
+
+
+def test_a_failed_output_save_beside_a_successful_run_does_not_raise(server, fast_poll) -> None:
+    """The shape the contract declares: the save failed, the run did not."""
+    server.state.queue_polls_to_complete = 0
+    server.state.queue_status_extra = {
+        "asset_save_status": "failed",
+        "asset_save_error_type": "persist_outputs_save_failed",
+        "failure_stage": "save",
+    }
+
+    with _client() as client:
+        update = client.models.handle(MODEL, server.state.queue_request_id).status()
+
+    assert update.is_completed
+    assert update.error_type is None
+    assert update.raw["asset_save_error_type"] == "persist_outputs_save_failed"
 
 
 def test_an_error_type_on_the_result_body_alone_still_raises(server, fast_poll) -> None:

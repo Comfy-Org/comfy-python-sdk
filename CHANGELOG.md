@@ -15,10 +15,20 @@ the fuller account of each version, including verification notes.
 - `PersistOutputsSaveFailed` in `comfy_sdk.router_exceptions`, for the Router bucket
   `persist_outputs_save_failed` from the synced Router spec: a synchronous run sent with
   `persist_outputs=true` succeeded, but saving its outputs into the workspace did not finish.
-  Router reports it only when the request is looked up, never on the run's own response. Do not run
-  the request again to retry the save, because that starts and charges a new generation; download
-  the output from the original response while its links last. Before this, it arrived as a bare
+  Router reports it only when the request is looked up, as `asset_save_error_type` beside an absent
+  `error_type`, never on the run's own response. A status read carrying it that way does not raise,
+  because the run succeeded; read it from `QueueUpdate.raw`. Do not run the request again to retry
+  the save, because that starts and charges a new generation; download the output from the original
+  response while its links last. Before this, the value arriving as an `error_type` raised a bare
   `RouterError`.
+- `CostEstimate.warnings`, a tuple of the new `RouterWarning` (`code`, `field`, `message`), for the
+  field the synced Router spec adds to the cost estimate. Router sets it only on its standalone
+  estimate route. A queued submit returns its warnings beside the estimate, so an empty
+  `handle.estimate.warnings` does not mean the submit had none; read `handle.warnings` instead.
+- `RequestHandle.warnings` / `AsyncRequestHandle.warnings`, a tuple of `RouterWarning`: the advisory
+  notes Router returns on a queued submit about how the request's inputs combine. They can be
+  present when `handle.estimate` is `None`. The tuple is empty when Router sent no readable notes,
+  and always on a handle rebuilt with `client.models.handle`.
 
 ## [0.9.0] - 2026-12-22
 
