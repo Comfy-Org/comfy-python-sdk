@@ -60,7 +60,7 @@ class JobWorkflowResponse(BaseModel):
     cloud_workflow_id: Annotated[
         str | None,
         Field(
-            description='Comfy Cloud only. The saved workflow the job ran from, as checked at submit. Null when lineage is not enabled for the workspace, when not captured, or when the caller cannot read that workflow; then `workflow_version_id`, `pin`, `forked_from_workflow_id` and `forked_from_version_id` are null too. `stored_graph` and `run_canvas` do not follow this rule. Comfy Cloud always sends all seven of these fields; other surfaces may send them as null or leave them out, so treat a missing field as null.'
+            description="Comfy Cloud only. The saved workflow the job ran from, as checked at submit. Null when lineage is not enabled for the workspace, when not captured, or when the caller cannot read that workflow; then `workflow_version_id`, `pin`, `forked_from_workflow_id` and `forked_from_version_id` are null too. `stored_graph` and `run_canvas` do not follow this rule. All seven fields are null when account deletion cleared the job's workflow. Comfy Cloud always sends all seven of these fields; other surfaces may send them as null or leave them out, so treat a missing field as null."
         ),
     ] = None
     workflow_version_id: Annotated[
@@ -494,15 +494,21 @@ class ErrorEnvelope(BaseModel):
     output of the job could not be prepared just now; the job is
     unchanged, so retry after `Retry-After`, and report the job if it
     keeps answering),
+    `assets_unavailable` (503 + Retry-After, on an asset delete: the
+    asset's storage could not be reached just now, and the delete may
+    already have happened, so a retry after `Retry-After` may answer
+    `404`),
     `deployment_stopped` (422 — terminal deployment state; a retry
     cannot succeed without operator action), `invalid_request` (422:
     a malformed asset upload or asset-from-hash field, or a jobs-list
     `limit` that is not a positive integer), `validation_error` (422,
     Cloud: an asset upload or asset-from-hash field was refused, e.g. a
     tag over the tag limits), `content_blocked` (451:
-    content moderation flagged the asset's bytes) and `sso_required` (403:
+    content moderation flagged the asset's bytes), `sso_required` (403:
     the key is valid, but the account must sign in through its
-    organization's single sign-on, which does not accept this key).
+    organization's single sign-on, which does not accept this key) and
+    `managed_identity_refused` (403: the managed credential binding or
+    lease admission was refused before the operation ran).
     Comfy Cloud's asset upload adds `invalid_content_type` (422: the
     request is not `multipart/form-data` with a boundary),
     `invalid_body` (422: a malformed multipart body or upload field),
@@ -514,7 +520,9 @@ class ErrorEnvelope(BaseModel):
     limit; `details.key` names the key, except for too many pairs, which
     has no `details`), `metadata_not_supported` (422:
     this surface keeps no job labels yet), `invalid_metadata_filter` (400)
-    and `invalid_cursor` (400). A surface that does not list jobs yet
+    and `invalid_cursor` (400). A job submit that carries a reserved field
+    answers `webhook_url_not_supported` (422) or `inputs_not_supported`
+    (422). A surface that does not list jobs yet
     answers `not_implemented` (501). A 429 is disambiguated
     by `error.code` alone; clients should treat any 429 + Retry-After
     as "back off and retry".
@@ -535,12 +543,23 @@ class StatusEvent(BaseModel):
 
 class PreviewEvent(BaseModel):
     """
-    SSE `preview` event payload (JPEG, base64, throttled).
+    SSE `preview` event payload (base64 image, throttled).
     """
 
-    node_id: str
-    content_type: Annotated[str, Field(examples=['image/jpeg'])]
-    data_base64: str
+    node_id: Annotated[
+        str,
+        Field(
+            description='The workflow node the preview comes from; empty when ComfyUI does not name it.'
+        ),
+    ]
+    content_type: Annotated[
+        str,
+        Field(
+            description="The image's type, `image/jpeg` or `image/png`.",
+            examples=['image/jpeg'],
+        ),
+    ]
+    data_base64: Annotated[str, Field(description='The image file, base64-encoded.')]
 
 
 class LogEvent(BaseModel):
@@ -676,8 +695,24 @@ class Output(BaseModel):
     hash: Annotated[
         str | None, Field(description='`blake3:<hex>`; null until lazily computed.')
     ]
-    url: AnyUrl
-    url_expires_at: AwareDatetime
+    url: Annotated[
+        AnyUrl,
+        Field(
+            description="Where to download the content: a signed URL, or a content operation of the server that answered, which needs the caller's credential. Where `unavailable_reason` is present, it is always the output's content operation (GET /api/v2/assets/{id}/content) on the deployment the job was read through."
+        ),
+    ]
+    url_expires_at: Annotated[
+        AwareDatetime,
+        Field(
+            description="When `url` stops working. Where `unavailable_reason` is present, when the output's content may stop being served."
+        ),
+    ]
+    unavailable_reason: Annotated[
+        str | None,
+        Field(
+            description="Why the output could not be given a signed URL just now, present only then and absent on every output that has one: asset_not_found (the asset is gone), file_missing (its file was deleted from storage), storage_unavailable, storage_location_denied or storage_location_removed. Clients tolerate unknown values. `url` then names the output's content operation, which needs the caller's credential in the `Authorization` header, so it answers 401 without one. It answers 404 to a workspace member other than the one who sent the job, and for an older job's output once the deployment serves a release from another build. Following it does not promise the content: for asset_not_found and file_missing the caller gets 404, from the operation or from storage after its redirect. Only serverless deployments set this field."
+        ),
+    ] = None
     job_id: Annotated[
         str | None, Field(description='ID of the job that produced this output.')
     ] = None
